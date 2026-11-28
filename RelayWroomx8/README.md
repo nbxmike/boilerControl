@@ -155,12 +155,17 @@ Requires Zephyr 4.5.0 or newer, its Espressif modules/blobs, the ESP32 Xtensa to
 In a configured Zephyr west workspace, from this directory:
 
 ```powershell
+$env:ZEPHYR_SDK_INSTALL_DIR = "D:\Tools\zephyr-sdk-1.0.1"
 Copy-Item include\sample_cfg_secrets.include include\config_secrets.h
 # Edit include\config_secrets.h before building.
 west blobs fetch hal_espressif
 west build -b esp32_devkitc/esp32/procpu -d build .
 west flash -d build --esp-device COM5
 ```
+
+For an existing build directory configured with the previous SDK location, run
+`west build -t pristine -d build` once before rebuilding so CMake does not reuse
+the old compiler path.
 
 Skip the copy if the secrets header already exists. Substitute your adapter's COM port. Use a **3.3 V logic-level USB-UART adapter**, TX to board RX, RX to board TX, and common GND. Power the relay board from its appropriate separate supply, not the adapter's signal pins. Hold IO0, press/release EN, then release IO0 to enter the serial bootloader if automatic flashing is unavailable. UART0 logs use 115200 baud.
 
@@ -178,4 +183,4 @@ ctest --test-dir build-tests --output-on-failure
 
 Tests cover all nine mode transitions in every zone, break-before-make ordering, GPIO failure propagation, strict command/topic parsing, the three LED patterns, and the 120-second round-robin schedule. Hardware flashing, Wi-Fi/MQTT interoperability, and physical contact/LED verification still require a board and reachable broker.
 
-Validation: Host tests passed, and a full linked firmware image was built for `esp32_devkitc/esp32/procpu` using Zephyr 4.5.0 and Zephyr SDK 1.0.1. The build produced `build-sdk\zephyr\zephyr.elf` and `build-sdk\zephyr\zephyr.bin`. Hardware flashing and bench verification still require a connected board and a disconnected low-voltage setup.
+Validation: Host tests passed, and a full linked firmware image was built for `esp32_devkitc/esp32/procpu` using Zephyr 4.5.0 and Zephyr SDK 1.0.1 at `D:\Tools\zephyr-sdk-1.0.1`. The build produced `build-dtools\zephyr\zephyr.elf` and `build-dtools\zephyr\zephyr.bin`. Hardware flashing and bench verification still require a connected board and a disconnected low-voltage setup.

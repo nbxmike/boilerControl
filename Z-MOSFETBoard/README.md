@@ -1,0 +1,294 @@
+# Z-MOSFETBoard — KitchenLedStrip
+
+This project is Zephyr 4.5.0 C firmware for an ESP32-WROOM-32E (4 MB flash)
+MOSFET switch board. It controls two low-side MOSFET outputs as warm- and
+cool-white channels, combines them with PWM for tunable-white lighting, and
+connects to Wi-Fi and an MQTT broker for control and Home Assistant discovery.
+An optional local SH1106 OLED reports network, MQTT, and lighting status.
+
+The generic build target is `esp32_devkitc/esp32/procpu` (ESP32, not ESP32-S3).  Commercially available hardware is readily available at the time of this writing from source such as aliexpress and e-bay.  It is generically often called the "ESP32 MOSFET X4 board"
+
+![ESP32 MOSFET X4 board, front view](Hardware/JESSINIE_ESP32_MOS_X4_Front.png)
+
+The COTS hardware utilizes NCE60H10K N-channel enhancement MOSFETs in TO-252 / DPAK packages.  These are 60V / 100 A MOSFETs with a RDSon of 4.5 mΩ if the drive is VGS = 10 V; however, the commercial assembly only supplies a VGS = 5V so the RDSon will be significantly higher and thus the current must be substantialy derated to perhaps 5A continous.
+
+At startup both active MOSFET outputs are made inactive. The firmware then
+associates with a 2.4 GHz Wi-Fi network, obtains an IPv4 address through DHCP,
+resolves and connects to the configured MQTT broker, and subscribes to the
+command topics below. Accepted brightness and mired commands update the two
+LEDC PWM channels. Settings live in RAM only; after a reboot the output starts
+OFF with default brightness and color temperature.
+
+## Pin assignment and wiring status
+
+The MOSFET and onboard-LED GPIO assignments are editable `#define`s in
+[board_pins.h](include/board_pins.h), shared by C code and [app.overlay](app.overlay).
+I2C0 uses the board's default pinctrl mapping for GPIO21/22.
+
+| X4 output | Purpose | ESP32 GPIO | LEDC channel |
+| --- | --- | --- | --- |
+| 1 | Warm white | 16 | 0 |
+| 2 | Cool white | 17 | 1 |
+| 3 | Unused, held inactive | 25 | — |
+| 4 | Unused, held inactive | 26 | — |
+
+This follows the normative [MOSFET board pinout](Hardware/esp32_mosfet_board_pinout.md):
+MOSFET 1 uses GPIO16 and MOSFET 2 uses GPIO17. On X4 boards, MOSFETs 3 and 4
+use GPIO25 and GPIO26 and are held inactive by this two-output application.
+The onboard D4 status LED is configured on GPIO23 for this board revision.
+
+The MOS module manual describes N-channel switches, so the provisional strip
+wiring is common positive to the strip supply, warm negative to output 1 drain,
+cool negative to output 2 drain, and a common supply/board ground. **Connector
+polarity, gate routing, gate polarity, load voltage/current, grounding, and
+switching performance remain to be measured/confirmed.** Do not connect an LED
+load or power the strip until these are established.
+
+Default PWM is active high at 1 kHz. Change `STRIP_PWM_PERIOD_NS` for frequency,
+`STRIP_PWM_FLAGS` for active-low gates, and `STRIP_UNUSED_FLAGS` for inactive
+polarity on unused outputs. Low-speed LEDC channel macros must remain distinct
+and within 0..7. Warm and cool share a timer and period.
+
+All outputs are initialized inactive before networking. A power-off command
+retains brightness/temperature but sets both duties to zero. Linear mired
+blending uses 153 mireds as fully cool and 454 as fully warm; the **sum** of
+warm/cool duties equals brightness/254 (apart from integer quantization).
+This is electrical blending, not calibrated photometric/black-body CCT.
+Use external gate pulldowns or appropriate board circuitry to keep the load
+off before firmware initialization, during reset, and during flashing.
+The onboard LED flashes at 2 Hz until a valid IPv4 address is available, then
+at 1 Hz; losing the address returns it to the faster rate.
+
+### ESP32 resources used
+
+| Resource | Assignment | Purpose |
+| --- | --- | --- |
+| MOSFET 1 / warm channel | GPIO16, LEDC channel 0 | Active-high 1 kHz PWM |
+| MOSFET 2 / cool channel | GPIO17, LEDC channel 1 | Active-high 1 kHz PWM |
+| MOSFET 3 and 4 (X4 boards) | GPIO25 and GPIO26 | Configured inactive; not used by this application |
+| Onboard D4 LED | GPIO23 | Network status blink |
+| OLED bus | I2C0, SDA GPIO21, SCL GPIO22 | SH1106 128x64 display |
+| Wi-Fi | ESP32 2.4 GHz station | Association and DHCPv4 |
+| MQTT transport | IPv4 TCP socket | Broker connection, subscriptions, publications, keepalive |
+| SNTP | Configured server name | UTC timestamps in published state |
+| UART0 / boot | GPIO1 TX, GPIO3 RX, GPIO0 boot strap | Serial programming and diagnostics, depending on board wiring |
+
+The firmware uses one LEDC timer and two distinct low-speed LEDC channels for
+the MOSFET outputs. The SH1106 framebuffer occupies 1024 bytes of RAM. GPIO21
+and GPIO22 are not used by the MOSFET or status-LED assignments.
+The configured main stack, SNTP worker stack, system workqueue stack, and heap
+pool are 8 KiB, 4 KiB, 4 KiB, and 64 KiB respectively; network packet buffers
+are statically sized in [prj.conf](prj.conf).
+
+## Source map
+
+- [src/main.c](src/main.c): Wi-Fi association and DHCP, MQTT connection and
+  topic handling, SNTP time synchronization, network/status LED state.
+- [src/strip_control.c](src/strip_control.c): command parsing, validation,
+  CCT state updates, and warm/cool duty-cycle calculation.
+- [src/strip_hardware.c](src/strip_hardware.c): LEDC PWM initialization and
+  safe application of output states.
+- [src/status_display.c](src/status_display.c): SH1106 framebuffer and status
+  text rendering.
+- [app.overlay](app.overlay), [prj.conf](prj.conf), and
+  [Kconfig](Kconfig): board device-tree wiring and Zephyr configuration.
+
+## SH1106 OLED status display
+
+Connect a 128x64 SH1106 I2C module to 3V3/GND, SDA on GPIO21, and SCL on GPIO22.
+The firmware enables the board's I2C0 controller and configures the display at
+address `0x3C`; change `reg` in [app.overlay](app.overlay) to `0x3D` if the
+module's address-select pin is strapped for that address.
+
+The four display rows show the IPv4 address (or `down` until a preferred IPv4
+address is assigned), MQTT status, power and brightness, and mired temperature.
+MQTT is shown as Up only after the broker connection and command subscriptions
+and initial application setup are ready. The display is redrawn on state changes
+and at least once per minute; each redraw shifts the text down one pixel,
+wrapping its offset to reduce burn-in. The OLED is optional at runtime: if it
+does not initialize or stops responding, the firmware logs the problem and
+continues without further display updates.
+
+## MQTT contract
+
+The reference file is named [kitchenSpecter.py](Sample/kitchenSpecter.py) in this
+checkout. Topics retain its case and structure, replacing `kitchenGhostly` with
+`KitchenLedStrip`.
+
+| Subscribe | Payload / behavior |
+| --- | --- |
+| `cmnd/KitchenLedStrip/POWER` | ON/OFF; also TRUE/FALSE, YES/NO, 1/0 (case-insensitive) |
+| `cmnd/KitchenLedStrip/SET` | Same as POWER; not a JSON topic |
+| `cmnd/KitchenLedStrip/brightness` | Numeric text, truncated and clamped to 1..254; does not change power |
+| `cmnd/KitchenLedStrip/brightnessWithOnOff` | Same, also turns on after validation |
+| `cmnd/KitchenLedStrip/colorTemp` | Numeric mired text, truncated and clamped to 153..454; does not change power |
+| `cmnd/KitchenLedStrip/colorTempWithOnOff` | Same, also turns on after validation |
+| `lights/KitchenLedStrip/set` | JSON `state`, `brightness`, `color_temp`, or nested `color.temp` |
+
+JSON example: `{"state":"ON","brightness":127,"color_temp":300}`.
+Numeric strings/decimals are accepted. Top-level `color_temp` takes precedence
+over nested `color.temp`. A JSON brightness/temperature command without `state`
+does not implicitly turn on. Unknown fields are ignored; a command with no
+supported fields is rejected and logged.
+
+Every accepted command publishes these retained QoS 0 states:
+
+- `stat/KitchenLedStrip/POWER`: `ON` or `OFF`
+- `stat/KitchenLedStrip/brightness`: decimal 1..254
+- `stat/KitchenLedStrip/colorTemp`: decimal mireds 153..454
+- `lights/KitchenLedStrip/state`, for example:
+
+```json
+{"device":"KitchenLedStrip","state":"ON","brightness":127,"color_temp":300,"color_mode":"ct","time_utc":"2026-11-26T19:00:00Z"}
+```
+
+The application publishes retained manual-control flags on these topics:
+
+- `stat/KitchenLedStrip/manuallyTriggeredPower`
+- `stat/KitchenLedStrip/manuallyTriggeredBrightness`
+- `stat/KitchenLedStrip/manuallyTriggeredColorTemp`
+
+The flag for each field supplied by a command is set to `ON` and cleared to
+`OFF` after five seconds. At startup and after reconnect, all three are
+published as `OFF`. `WithOnOff` commands set only the corresponding brightness
+or temperature flag.
+
+Retained discovery is published to
+`homeassistant/light/KitchenLedStrip/light/config`, with JSON schema,
+brightness scale 254 and the sample's mired range. The physical device has
+its own `esp32_KitchenLedStrip_01` unique ID; the sample's virtual ID is not reused.
+Discovery advertises the standard `color_temp` mode while state preserves the
+sample's `"color_mode":"ct"` field.
+
+The client ID is `KitchenLedStrip`; the broker host, TCP port, and optional
+username/password come from `local.conf`. MQTT keepalive is 30 seconds.
+The OLED's MQTT indicator is local only; it is not an MQTT availability topic.
+
+At startup and reconnect, power resets OFF while stored brightness and
+temperature survive. Settings are RAM-only; a reboot restores OFF, brightness
+127 and 454 mireds.
+
+Subscriptions request QoS 1; incoming QoS 0/1 is supported. QoS 1 is acknowledged
+after the complete payload is consumed. Commands must be **non-retained**;
+retained replays are logged and handled like the sample. Oversized commands
+(over 512 bytes), unsupported QoS, and incomplete payloads close the connection.
+Invalid values are logged and rejected **atomically**, rather than preserving
+the sample's partial-update bug on malformed combined commands.
+
+UTC comes from an independent SNTP worker. Before the first successful query,
+`time_utc` is explicitly `null`, never an invented 1970 timestamp; later state
+publications contain UTC. An SNTP failure is logged and retried without blocking
+MQTT/manual flags. The strip turns OFF on detected Wi-Fi/MQTT session failure
+and stays OFF on reconnect; retained broker state can be stale during outages.
+This is not an instantaneous hardware network-loss interlock.
+
+MQTT uses plaintext TCP, including optional username/password. Use only a trusted,
+isolated LAN; TLS and provisioning are not implemented.
+
+## Build and VS Code
+
+Open [KitchenLedStrip.code-workspace](KitchenLedStrip.code-workspace).
+This application uses the existing west workspace at the parent ESP32 folder,
+including its Zephyr and module checkout; it does not change the workspace's
+existing manifest.
+
+To rebuild, install/use:
+
+- The Zephyr 4.5.0 source tree and modules from the parent west workspace.
+- Python 3.12 or newer, `west`, and the Python packages in
+  [requirements.txt](../zephyr/scripts/requirements.txt).
+- CMake 3.20 or newer, Ninja, and a working Device Tree Compiler (`dtc.exe`).
+- The Zephyr SDK, including the `xtensa-espressif_esp32_zephyr-elf` compiler
+  and tools. Set `ZEPHYR_SDK_INSTALL_DIR` to the SDK root.
+- The Espressif binary blobs matching the revisions already present in the
+  parent workspace. This project does not require a separate ESP-IDF install.
+- GCC, CMake, and Ninja if you also want to build and run the host tests.
+
+Visual Studio Code and the included workspace/tasks are optional; the same
+build can be run from PowerShell as shown below.
+
+From this folder in PowerShell, create a project-local environment:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r ..\zephyr\scripts\requirements.txt
+Copy-Item local.conf.example local.conf
+```
+
+[local.conf.example](local.conf.example) is the tracked template: it lists only
+the Kconfig settings this application needs and uses placeholders rather than
+working credentials. Copy it to [local.conf](local.conf), then edit the copy
+with the target network's values. The build automatically adds `local.conf` as
+an extra Zephyr configuration file when it exists; it is excluded by
+[.gitignore](.gitignore) and is never overwritten by the build.
+
+Set `CONFIG_STRIP_WIFI_SSID`, `CONFIG_STRIP_WIFI_PASSWORD`,
+`CONFIG_STRIP_MQTT_HOST`, and `CONFIG_STRIP_SNTP_HOST`. The Wi-Fi password may
+be empty for an open network. Set `CONFIG_STRIP_MQTT_PORT` if the broker does
+not use port 1883. For an authenticated broker, set both
+`CONFIG_STRIP_MQTT_USERNAME` and `CONFIG_STRIP_MQTT_PASSWORD`; leave both empty
+for anonymous access. Missing required settings prevent normal application
+startup and leave the MOSFET outputs inactive.
+
+The local file protects credentials from accidental source-control commits; it
+is not secure storage. Kconfig values are compiled into the firmware image, so
+do not distribute `local.conf`, build configuration/cache files, or firmware
+images as if they were secret-free.
+
+Set `ZEPHYR_SDK_INSTALL_DIR` to your SDK directory and add the directory containing
+a working `dtc.exe` to PATH **before launching VS Code**. The installed SDK layout
+used here has `gnu\xtensa-espressif_esp32_zephyr-elf`. Then run the workspace's
+**Zephyr: Build** task (Ctrl+Shift+B), or:
+
+```powershell
+$env:ZEPHYR_BASE = (Resolve-Path ..\zephyr).Path
+$env:ZEPHYR_TOOLCHAIN_VARIANT = "zephyr"
+$env:PATH = "$PWD\.venv\Scripts;$env:PATH"
+.\.venv\Scripts\python.exe -m west build -p auto -b esp32_devkitc/esp32/procpu -d build . -- -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+```
+
+If PATH contains a broken/unrelated `dtc`, add
+`"-DDTC=C:\path\to\working\dtc.exe"` to the CMake arguments after `--`.
+Build outputs include `build\zephyr\zephyr.elf` and `build\zephyr\zephyr.bin`.
+The configured west runner handles the ESP32 image and flash address. IntelliSense consumes
+`build\compile_commands.json`; build once to generate it.
+
+**Zephyr: Flash** builds first and prompts for the serial port. This task writes
+flash and must only be run after connecting/verifying the intended board.
+Equivalent command:
+
+```powershell
+.\.venv\Scripts\python.exe -m west flash -d build --esp-device COM3
+```
+
+Use the module's USB port or a **3.3 V logic-level** UART adapter. If needed,
+hold GPIO0 low while resetting to enter the ROM bootloader, then release it
+for normal boot. Read serial logs at 115200 baud. Confirm flashing-header
+power requirements from the actual module, not the AC/DC cousin reference.
+
+## Tests and style
+
+**Tests: Run** builds/runs host C tests using GCC and the actual Zephyr JSON
+source (no parser mocks). It requires GCC, CMake and Ninja in PATH:
+
+```powershell
+cmake -S tests -B build-tests -G Ninja -DCMAKE_C_COMPILER=gcc
+cmake --build build-tests
+ctest --test-dir build-tests --output-on-failure
+```
+
+Tests cover scalar/JSON topic behavior, clamping, ON/OFF semantics, nested
+temperature precedence, malformed input and atomic rejection, plus all
+76,708 valid brightness/temperature pairs and PWM endpoints.
+They do not replace oscilloscope/load testing or on-board Wi-Fi/broker testing.
+
+Source follows the intent of [the coding standard](../References/Firmware_Coding_Standard.md):
+four-space Allman formatting, component-prefixed APIs/macros, descriptive camelCase
+variables with same-line comments, `_t` typedefs, named operational constants,
+and functional comments rather than line-by-line narration. Zephyr's required
+`main`, framework macros/types and generated code retain framework naming. The
+OLED character framebuffer allocates a 1024-byte buffer from the Zephyr heap;
+network/DNS stacks use their configured memory pools. C17 compilation is
+required by this Zephyr tree, although application code uses C99-compatible
+constructs. Protocol field strings and configuration initializers intentionally
+contain wire-format literals.

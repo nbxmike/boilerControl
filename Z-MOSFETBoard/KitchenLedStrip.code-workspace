@@ -1,0 +1,33 @@
+{
+    "folders": [
+        {
+            "name": "KitchenLedStrip",
+            "path": "."
+        }
+    ],
+    "settings": {
+        "editor.insertSpaces": true,
+        "editor.tabSize": 4,
+        "C_Cpp.default.compileCommands": "${workspaceFolder}\\build\\compile_commands.json",
+        "C_Cpp.default.compilerPath": "${env:ZEPHYR_SDK_INSTALL_DIR}\\gnu\\xtensa-espressif_esp32_zephyr-elf\\bin\\xtensa-espressif_esp32_zephyr-elf-gcc.exe",
+        "files.associations": {
+            "*.overlay": "dts",
+            "*.conf": "properties"
+        },
+        "files.exclude": {
+            "**/.venv": true
+        },
+        "search.exclude": {
+            "**/build*": true,
+            "**/.venv": true
+        }
+    },
+    "extensions": {
+        "recommendations": [
+            "ms-vscode.cpptools",
+            "ms-vscode.cmake-tools",
+            "trond-snekvik.devicetree",
+            "xaver.clang-format"
+        ]
+    }
+}

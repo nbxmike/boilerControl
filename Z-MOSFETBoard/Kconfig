@@ -1,0 +1,30 @@
+mainmenu "KitchenLedStrip CCT controller"
+
+source "Kconfig.zephyr"
+
+menu "KitchenLedStrip network configuration"
+config STRIP_WIFI_SSID
+    string "Wi-Fi SSID"
+    default ""
+    help
+      Configure in ignored local.conf. An empty SSID leaves the outputs off.
+config STRIP_WIFI_PASSWORD
+    string "Wi-Fi WPA2 password (empty for an open network)"
+    default ""
+config STRIP_MQTT_HOST
+    string "MQTT broker hostname or IPv4 address"
+    default ""
+config STRIP_MQTT_PORT
+    int "MQTT broker TCP port"
+    range 1 65535
+    default 1883
+config STRIP_MQTT_USERNAME
+    string "MQTT username (empty for anonymous)"
+    default ""
+config STRIP_MQTT_PASSWORD
+    string "MQTT password"
+    default ""
+config STRIP_SNTP_HOST
+    string "SNTP server for UTC state timestamps"
+    default "pool.ntp.org"
+endmenu

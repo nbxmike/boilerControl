@@ -199,7 +199,7 @@ this next block into the same window:
 $App = Join-Path $Repo "Z-Valve"
 $Python = Join-Path $ZephyrWorkspace ".venv\Scripts\python.exe"
 $ZephyrBase = Join-Path $ZephyrWorkspace "zephyr"
-$Sdk = Join-Path $env:USERPROFILE "zephyr-sdk-1.0.1"
+$Sdk = "D:\Tools\zephyr-sdk-1.0.1"
 $Dtc = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages\oss-winget.dtc_Microsoft.Winget.Source_8wekyb3d8bbwe\usr\bin\dtc.exe"
 
 foreach ($path in @($Python, "$ZephyrWorkspace\.west\config", "$ZephyrBase\west.yml", "$App\CMakeLists.txt")) {

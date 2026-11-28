@@ -1,0 +1,87 @@
+#include "include/board_pins.h"
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/pinctrl/esp32-pinctrl.h>
+#include <zephyr/dt-bindings/pwm/pwm.h>
+
+/ {
+    chosen {
+        zephyr,display = &sh1106;
+    };
+
+    strip_outputs {
+        compatible = "pwm-leds";
+        warm_output: warm {
+            pwms = <&ledc0 STRIP_WARM_CHANNEL STRIP_PWM_PERIOD_NS STRIP_PWM_FLAGS>;
+        };
+        cool_output: cool {
+            pwms = <&ledc0 STRIP_COOL_CHANNEL STRIP_PWM_PERIOD_NS STRIP_PWM_FLAGS>;
+        };
+    };
+
+    strip_unused {
+        compatible = "gpio-leds";
+        unused_output_3: output_3 {
+            gpios = <&gpio0 STRIP_UNUSED_3_GPIO STRIP_UNUSED_FLAGS>;
+        };
+        unused_output_4: output_4 {
+            gpios = <&gpio0 STRIP_UNUSED_4_GPIO STRIP_UNUSED_FLAGS>;
+        };
+    };
+
+    strip_status {
+        compatible = "gpio-leds";
+        status_led: led {
+            gpios = <&gpio0 STRIP_STATUS_LED_GPIO GPIO_ACTIVE_HIGH>;
+        };
+    };
+};
+
+&pinctrl {
+    strip_pwm_pins: strip_pwm_pins {
+        group1 {
+            pinmux = <ESP32_PINMUX(STRIP_WARM_GPIO, ESP_NOSIG, (ESP_LEDC_LS_SIG_OUT0 + STRIP_WARM_CHANNEL))>,
+                     <ESP32_PINMUX(STRIP_COOL_GPIO, ESP_NOSIG, (ESP_LEDC_LS_SIG_OUT0 + STRIP_COOL_CHANNEL))>;
+            output-enable;
+        };
+    };
+};
+
+&ledc0 {
+    status = "okay";
+    pinctrl-0 = <&strip_pwm_pins>;
+    pinctrl-names = "default";
+    #address-cells = <1>;
+    #size-cells = <0>;
+    channel@0 {
+        reg = <STRIP_WARM_CHANNEL>;
+        timer = <STRIP_PWM_TIMER>;
+    };
+    channel@1 {
+        reg = <STRIP_COOL_CHANNEL>;
+        timer = <STRIP_PWM_TIMER>;
+    };
+};
+
+/* The generic DevKit defaults otherwise claim pins used by the MOS-X4 mapping. */
+&spi2 { status = "disabled"; };
+&spi3 { status = "disabled"; };
+&uart1 { status = "disabled"; };
+&uart2 { status = "disabled"; };
+
+&i2c0 {
+    sh1106: sh1106@3c {
+        compatible = "sinowealth,sh1106";
+        reg = <0x3c>;
+        width = <128>;
+        height = <64>;
+        segment-offset = <2>;
+        page-offset = <0>;
+        display-offset = <0>;
+        multiplex-ratio = <63>;
+        prechargep = <0x22>;
+        oscillator-freq = <0x50>;
+        segment-remap;
+        com-invdir;
+        ready-time-ms = <100>;
+    };
+};
