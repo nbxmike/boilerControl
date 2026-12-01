@@ -12,7 +12,7 @@
                 "-p",
                 "auto",
                 "-b",
-                "esp32s3_devkitc/esp32s3/procpu",
+                "esp32_devkitc/esp32/procpu",
                 "-d",
                 "build",
                 "."
@@ -41,7 +41,7 @@
             "args": [
                 "-NoProfile",
                 "-Command",
-                "$ErrorActionPreference = 'Stop'; $Python = Join-Path $env:USERPROFILE 'zephyrproject\\.venv\\Scripts\\python.exe'; $Top = & $Python -m west topdir; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; if ((Resolve-Path $Top).Path -ne (Resolve-Path (Join-Path $env:USERPROFILE 'zephyrproject')).Path) { throw \"Wrong west workspace: $Top\" }; & $Python -m west build -p auto -b esp32s3_devkitc/esp32s3/procpu -d (Join-Path $env:ZVALVE_APP 'build-external') $env:ZVALVE_APP -- \"-DDTC=$env:LOCALAPPDATA\\Microsoft\\WinGet\\Packages\\oss-winget.dtc_Microsoft.Winget.Source_8wekyb3d8bbwe\\usr\\bin\\dtc.exe\"; exit $LASTEXITCODE"
+                "$ErrorActionPreference = 'Stop'; $Python = Join-Path $env:USERPROFILE 'zephyrproject\\.venv\\Scripts\\python.exe'; $Top = & $Python -m west topdir; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; if ((Resolve-Path $Top).Path -ne (Resolve-Path (Join-Path $env:USERPROFILE 'zephyrproject')).Path) { throw \"Wrong west workspace: $Top\" }; & $Python -m west build -p auto -b esp32_devkitc/esp32/procpu -d (Join-Path $env:ZVALVE_APP 'build-external') $env:ZVALVE_APP -- \"-DDTC=$env:LOCALAPPDATA\\Microsoft\\WinGet\\Packages\\oss-winget.dtc_Microsoft.Winget.Source_8wekyb3d8bbwe\\usr\\bin\\dtc.exe\"; exit $LASTEXITCODE"
             ],
             "options": {
                 "cwd": "${env:USERPROFILE}\\zephyrproject",

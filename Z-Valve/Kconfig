@@ -4,11 +4,12 @@ source "Kconfig.zephyr"
 
 config APP_MOTOR_CONTROLLER
 	string "Motor controller model"
+	default "VICTOR_888" if SOC_ESP32
 	default "BTS7960"
 	help
 	  Select the motor controller used by all four valves. Set this in
 	  local.conf to one of: BTS7960, VICTOR_SPX, TALON_SRX, JAGUAR_GREY,
-	  VICTOR_888, or VICTOR_884.
+	  VICTOR_888, or VICTOR_884. BTS7960 requires the ESP32-S3 pin map.
 
 menu "Valve network configuration"
 

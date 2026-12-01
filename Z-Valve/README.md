@@ -1,16 +1,72 @@
-# Z-Valve: Zephyr ESP32-S3 valve controller
+# Z-Valve: Zephyr ESP32 valve controller
 
-Zephyr 4.5.0 firmware for an **ESP32-S3-DevKitC-1 with an
+Zephyr 4.5.0 firmware for classic ESP32 and ESP32-S3 boards. The current
+workspace targets a **classic ESP32, 4 MB flash**, with four **VICTOR_888**
+controllers selected in the private `local.conf`. See the classic ESP32
+wiring and build instructions below.
+
+The original target is an **ESP32-S3-DevKitC-1 with an
 ESP32-S3-WROOM-1-N16R8 module** (16 MB flash and 8 MB OPI PSRAM). The
 application uses the flash but leaves PSRAM disabled. This ports the neighboring
 [Arduino ValveController](../ValveController/README.md), without depending on
-Arduino, PlatformIO, or files in that project. The pin map is specific to the
-ESP32-S3-DevKitC-1 N16R8; do not use it with the original ESP32 DevKitC.
+Arduino, PlatformIO, or files in that project. Each target has its own pin map;
+do not use the ESP32-S3 wiring on a classic ESP32.
+
+## Classic ESP32: current target
+
+The default board and VS Code build tasks select `esp32_devkitc/esp32/procpu`.
+The connected target identifies as ESP32-D0WD-V3 with 4 MB flash. Follow
+**GPIO numbers printed on the board**, not header positions; 30-pin boards
+are not header-compatible with every Espressif DevKitC variant.
+
+| Valve | VICTOR_888 PWM | Open limit | Closed limit |
+| --- | --- | --- | --- |
+| 1 | 18 | 32 | 33 |
+| 2 | 19 | 34 | 35 |
+| 3 | 25 | 36 (VP) | 39 (VN) |
+| 4 | 26 | 27 | 14 |
+
+All eight limits require individual **external 4.7-10 kohm pull-ups to
+3.3 V**, with dry switch contacts to GND. GPIO34-39 are input-only and have
+no internal pull-ups. Never apply 5 V to an ESP32 input.
+
+The SH1106 display uses SDA **21**, SCL **22**, address `0x3c`, with 3.3 V
+power and I2C pull-ups to 3.3 V. An absent display is logged and does not
+prevent valve/network operation. SPI2/SPI3 and Bluetooth are disabled on
+this target; the former future-SPI reservation is not used. GPIO6-11
+(flash), GPIO16/17 (potential PSRAM), boot-strapping pins, and UART0
+GPIO1/3 are not assigned to valves or the display.
+
+Classic ESP32 supports the RC PWM controller models only. BTS7960 remains
+available on ESP32-S3; selecting it on classic ESP32 produces a build error.
+VICTOR_888 uses 1026/1507/2027 us reverse/neutral/forward pulses with an
+approximately 99 Hz frame. Follow the motor-supply, buffering, calibration,
+and independent-interlock precautions in the wiring section below.
+
+From the already configured repository-local Zephyr terminal:
+
+```powershell
+# local.conf must contain CONFIG_APP_MOTOR_CONTROLLER="VICTOR_888"
+python -m west build -p always -b esp32_devkitc/esp32/procpu -d build .
+python -m west flash -d build --esp-device COM24
+```
+
+Verify the chip family and flash size before flashing; a successful write
+alone does not prove that the image matches the target. Serial console:
+**115200 baud**. The D-drive SDK must contain the classic
+`gnu\xtensa-espressif_esp32_zephyr-elf` compiler.
+
+The overlay is [boards/esp32_frc_pwm.overlay](boards/esp32_frc_pwm.overlay);
+[boards/esp32.conf](boards/esp32.conf) selects the 4 MB image size.
+The detailed setup commands below retain the original **ESP32-S3** examples:
+for classic ESP32, substitute `esp32_devkitc/esp32/procpu` for the board and
+`xtensa-espressif_esp32_zephyr-elf` for the compiler. Do not select BTS7960
+or follow the S3 pin map on classic ESP32.
 
 ## Preserved behavior
 
-- Four independent valves; BTS7960/IBT-2 bridges by default, or four matching
-  FRC-style RC PWM controllers.
+- Four independent valves; four matching FRC-style RC PWM controllers
+  (VICTOR_888 by default on classic ESP32), or BTS7960/IBT-2 bridges on ESP32-S3.
 - Exact lowercase `open`/`on` and `close`/`off` commands on either command topic.
 - Active-low, externally pulled-up open/closed switches. A destination switch
   or contradictory switches immediately cancels active and pending movement.
@@ -38,7 +94,7 @@ an I/O failure; failed hardware cannot be guaranteed to stop by software.
 Missing/invalid network configuration is logged and disables networking;
 outputs remain stopped and the motor supervisor remains running.
 
-## Wiring
+## ESP32-S3 wiring
 
 Follow **GPIO numbers**, not header positions. The BTS7960 profile supports
 four bridges:
@@ -102,7 +158,7 @@ In particular:
 Wiring is defined in [boards/common.dtsi](boards/common.dtsi),
 [boards/bts7960.overlay](boards/bts7960.overlay), and
 [boards/frc_pwm.overlay](boards/frc_pwm.overlay). The common overlay configures
-the 16 MB flash memory region, while `prj.conf` sets the matching image/flasher
+the 16 MB flash memory region, while `boards/esp32s3.conf` sets the matching image/flasher
 size. It reserves GPIOs used by module flash/PSRAM and leaves the 8 MB PSRAM
 disabled. Zephyr's inherited partition map still occupies only the first 4 MB;
 the remaining flash is currently unpartitioned. The board's USB-to-UART port
@@ -491,7 +547,7 @@ external workspace. Its RC variant directory can remain `build-frc`.
 Open `Z-Valve.code-workspace` with the VS Code **Zephyr** profile. Profile
 associations are local to each VS Code installation; opening the folder
 directly can select a different profile. This workspace's IntelliSense
-compiler and build task use the ESP32-S3 SDK under
+compiler and build task currently use the classic ESP32 SDK under
 `D:\Tools\zephyr-sdk-1.0.1`; update the workspace settings and tasks together
 if the SDK is installed elsewhere.
 
