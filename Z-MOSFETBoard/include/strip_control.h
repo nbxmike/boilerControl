@@ -5,12 +5,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define STRIP_DEVICE_NAME "KitchenLedStrip" /* Root identifier used in all MQTT topics. */
-#define STRIP_COMMAND_PREFIX "cmnd/" STRIP_DEVICE_NAME "/" /* Scalar command topic prefix. */
-#define STRIP_STATE_PREFIX "stat/" STRIP_DEVICE_NAME "/" /* Retained scalar state prefix. */
-#define STRIP_HA_COMMAND "lights/" STRIP_DEVICE_NAME "/set" /* Home Assistant JSON command topic. */
-#define STRIP_HA_STATE "lights/" STRIP_DEVICE_NAME "/state" /* Home Assistant JSON state topic. */
-#define STRIP_HA_DISCOVERY "homeassistant/light/" STRIP_DEVICE_NAME "/light/config" /* Discovery topic. */
+#define STRIP_TOPIC_ROOT "KitchenLedStrip" /* Existing root retained for MQTT topic compatibility. */
+#define STRIP_DEVICE_NAME "CCTLedStrip" /* Generic device and MQTT client identifier. */
+#define STRIP_COMMAND_PREFIX "cmnd/" STRIP_TOPIC_ROOT "/" /* Scalar command topic prefix. */
+#define STRIP_STATE_PREFIX "stat/" STRIP_TOPIC_ROOT "/" /* Retained scalar state prefix. */
+#define STRIP_HA_COMMAND "lights/" STRIP_TOPIC_ROOT "/set" /* Home Assistant JSON command topic. */
+#define STRIP_HA_STATE "lights/" STRIP_TOPIC_ROOT "/state" /* Home Assistant JSON state topic. */
+#define STRIP_HA_DISCOVERY "homeassistant/light/" STRIP_TOPIC_ROOT "/light/config" /* Discovery topic. */
 #define STRIP_BRIGHTNESS_MIN 1 /* Lowest stored brightness, matching the sample. */
 #define STRIP_BRIGHTNESS_MAX 254 /* Full-scale brightness, matching the sample. */
 #define STRIP_BRIGHTNESS_DEFAULT 127 /* Initial stored brightness while powered off. */

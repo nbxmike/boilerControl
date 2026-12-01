@@ -33,6 +33,16 @@ static Strip_command_t parse(const char *topic, /**< Command topic under test. *
     return command;
 }
 
+static void identityAndTopics(void)
+{
+    assert(strcmp(STRIP_DEVICE_NAME, "CCTLedStrip") == 0);
+    assert(strcmp(STRIP_COMMAND_PREFIX, "cmnd/KitchenLedStrip/") == 0);
+    assert(strcmp(STRIP_STATE_PREFIX, "stat/KitchenLedStrip/") == 0);
+    assert(strcmp(STRIP_HA_COMMAND, "lights/KitchenLedStrip/set") == 0);
+    assert(strcmp(STRIP_HA_STATE, "lights/KitchenLedStrip/state") == 0);
+    assert(strcmp(STRIP_HA_DISCOVERY, "homeassistant/light/KitchenLedStrip/light/config") == 0);
+}
+
 static void scalarCommands(void)
 {
     Strip_command_t command = parse(STRIP_COMMAND_PREFIX "POWER", " yes \n", 0); /**< Scalar result. */
@@ -151,6 +161,7 @@ static void atomicRejection(void)
 
 int main(void)
 {
+    identityAndTopics();
     scalarCommands();
     jsonCommands();
     pwmMixing();

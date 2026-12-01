@@ -1,7 +1,7 @@
 {
     "folders": [
         {
-            "name": "KitchenLedStrip",
+            "name": "CCTLedStrip",
             "path": "."
         }
     ],
@@ -9,7 +9,6 @@
         "editor.insertSpaces": true,
         "editor.tabSize": 4,
         "C_Cpp.default.compileCommands": "${workspaceFolder}\\build\\compile_commands.json",
-        "C_Cpp.default.compilerPath": "${env:ZEPHYR_SDK_INSTALL_DIR}\\gnu\\xtensa-espressif_esp32_zephyr-elf\\bin\\xtensa-espressif_esp32_zephyr-elf-gcc.exe",
         "files.associations": {
             "*.overlay": "dts",
             "*.conf": "properties"

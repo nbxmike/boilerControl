@@ -1,8 +1,8 @@
-mainmenu "KitchenLedStrip CCT controller"
+mainmenu "CCTLedStrip CCT controller"
 
 source "Kconfig.zephyr"
 
-menu "KitchenLedStrip network configuration"
+menu "CCTLedStrip network configuration"
 config STRIP_WIFI_SSID
     string "Wi-Fi SSID"
     default ""

@@ -18,7 +18,7 @@
 #include <string.h>
 #include <time.h>
 
-LOG_MODULE_REGISTER(kitchen_strip, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(cct_led_strip, LOG_LEVEL_INF);
 
 #define STRIP_MQTT_BUFFER_SIZE 1024 /* MQTT encode/decode storage including topic and packet overhead. */
 #define STRIP_TOPIC_CAPACITY 128 /* Maximum supported incoming topic bytes including NUL. */

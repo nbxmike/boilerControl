@@ -9,7 +9,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/local.conf")
 endif()
 
 find_package(Zephyr 4.5.0 EXACT REQUIRED HINTS $ENV{ZEPHYR_BASE})
-project(kitchen_led_strip LANGUAGES C)
+project(cct_led_strip LANGUAGES C)
 target_include_directories(app PRIVATE include)
 target_sources(app PRIVATE src/main.c src/status_display.c src/strip_control.c src/strip_hardware.c)
 target_compile_options(app PRIVATE -Wall -Wextra -Werror)

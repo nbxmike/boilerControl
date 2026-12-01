@@ -11,6 +11,7 @@
                 "env": {
                     "ZEPHYR_BASE": "${workspaceFolder}\\..\\zephyr",
                     "ZEPHYR_TOOLCHAIN_VARIANT": "zephyr",
+                    "ZEPHYR_SDK_INSTALL_DIR": "D:\\Tools\\zephyr-sdk-1.0.1",
                     "PATH": "${workspaceFolder}\\.venv\\Scripts;${env:PATH}"
                 }
             },
@@ -27,6 +28,7 @@
                 "cwd": "${workspaceFolder}",
                 "env": {
                     "ZEPHYR_BASE": "${workspaceFolder}\\..\\zephyr",
+                    "ZEPHYR_SDK_INSTALL_DIR": "D:\\Tools\\zephyr-sdk-1.0.1",
                     "PATH": "${workspaceFolder}\\.venv\\Scripts;${env:PATH}"
                 }
             },

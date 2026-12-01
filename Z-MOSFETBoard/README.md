@@ -1,12 +1,12 @@
-# Z-MOSFETBoard — KitchenLedStrip
+# Z-MOSFETBoard — CCT LED Strip Controller
 
 This project is Zephyr 4.5.0 C firmware for an ESP32-WROOM-32E (4 MB flash)
 MOSFET switch board. It controls two low-side MOSFET outputs as warm- and
 cool-white channels, combines them with PWM for tunable-white lighting, and
-connects to Wi-Fi and an MQTT broker for control and Home Assistant discovery.
+connects to Wi-Fi and an MQTT broker for control and reporting.
 An optional local SH1106 OLED reports network, MQTT, and lighting status.
 
-The generic build target is `esp32_devkitc/esp32/procpu` (ESP32, not ESP32-S3).  Commercially available hardware is readily available at the time of this writing from source such as aliexpress and e-bay.  It is generically often called the "ESP32 MOSFET X4 board"
+The generic build target is `esp32_devkitc/esp32/procpu` (ESP32, not ESP32-S2 / ESP32-S3 / ESP32-C3 / etc).  Commercially available hardware is readily available at the time of this writing from source such as aliexpress and e-bay.  It is generically often called the "ESP32 MOSFET X4 board"
 
 ![ESP32 MOSFET X4 board, front view](Hardware/JESSINIE_ESP32_MOS_X4_Front.png)
 
@@ -139,7 +139,7 @@ Every accepted command publishes these retained QoS 0 states:
 - `lights/KitchenLedStrip/state`, for example:
 
 ```json
-{"device":"KitchenLedStrip","state":"ON","brightness":127,"color_temp":300,"color_mode":"ct","time_utc":"2026-11-26T19:00:00Z"}
+{"device":"CCTLedStrip","state":"ON","brightness":127,"color_temp":300,"color_mode":"ct","time_utc":"2026-11-26T19:00:00Z"}
 ```
 
 The application publishes retained manual-control flags on these topics:
@@ -156,11 +156,11 @@ or temperature flag.
 Retained discovery is published to
 `homeassistant/light/KitchenLedStrip/light/config`, with JSON schema,
 brightness scale 254 and the sample's mired range. The physical device has
-its own `esp32_KitchenLedStrip_01` unique ID; the sample's virtual ID is not reused.
+its own `esp32_CCTLedStrip_01` unique ID; the sample's virtual ID is not reused.
 Discovery advertises the standard `color_temp` mode while state preserves the
 sample's `"color_mode":"ct"` field.
 
-The client ID is `KitchenLedStrip`; the broker host, TCP port, and optional
+The client ID is `CCTLedStrip`; the broker host, TCP port, and optional
 username/password come from `local.conf`. MQTT keepalive is 30 seconds.
 The OLED's MQTT indicator is local only; it is not an MQTT availability topic.
 
@@ -187,7 +187,7 @@ isolated LAN; TLS and provisioning are not implemented.
 
 ## Build and VS Code
 
-Open [KitchenLedStrip.code-workspace](KitchenLedStrip.code-workspace).
+Open [CCTLedStrip.code-workspace](CCTLedStrip.code-workspace).
 This application uses the existing west workspace at the parent ESP32 folder,
 including its Zephyr and module checkout; it does not change the workspace's
 existing manifest.
