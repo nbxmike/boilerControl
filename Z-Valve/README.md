@@ -488,6 +488,13 @@ That layout uses the app-local `.venv`, the sibling `..\zephyr`, and the
 repository's root `.west`. Do not use these relative commands in the
 external workspace. Its RC variant directory can remain `build-frc`.
 
+Open `Z-Valve.code-workspace` with the VS Code **Zephyr** profile. Profile
+associations are local to each VS Code installation; opening the folder
+directly can select a different profile. This workspace's IntelliSense
+compiler and build task use the ESP32-S3 SDK under
+`D:\Tools\zephyr-sdk-1.0.1`; update the workspace settings and tasks together
+if the SDK is installed elsewhere.
+
 | `CONFIG_APP_MOTOR_CONTROLLER` value | Model | Reverse / neutral / forward (us) | Nominal frame |
 | --- | --- | --- | --- |
 | `BTS7960` (default) | BTS7960 | Two duty outputs, 20 kHz, separate enable | 50 us |

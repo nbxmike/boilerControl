@@ -1,6 +1,7 @@
 {
     "python.defaultInterpreterPath": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
     "python.terminal.activateEnvironment": false,
+    "C_Cpp.default.compilerPath": "D:\\Tools\\zephyr-sdk-1.0.1\\gnu\\xtensa-espressif_esp32s3_zephyr-elf\\bin\\xtensa-espressif_esp32s3_zephyr-elf-gcc.exe",
     "terminal.integrated.profiles.windows": {
         "Zephyr (PowerShell)": {
             "path": "pwsh.exe",
