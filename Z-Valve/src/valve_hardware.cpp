@@ -13,29 +13,17 @@ namespace {
 struct ValveIo {
     gpio_dt_spec openLimit;
     gpio_dt_spec closedLimit;
-    gpio_dt_spec enable;
     pwm_dt_spec primary;
-    pwm_dt_spec secondary;
     bool openClockwise;
 };
 
 /*
- * Bind each valve to the selected driver's Devicetree signals.
- * Compile-time checks below reject mismatched PWM counts and enable wiring.
+ * Bind each valve to one RC PWM signal and two limit inputs.
  */
-#if MOTOR_CONTROLLER == MOTOR_CONTROLLER_BTS7960
 #define VALVE_IO(node) {GPIO_DT_SPEC_GET(node, open_limit_gpios), \
-    GPIO_DT_SPEC_GET(node, closed_limit_gpios), GPIO_DT_SPEC_GET(node, enable_gpios), \
-    PWM_DT_SPEC_GET_BY_IDX(node, 0), PWM_DT_SPEC_GET_BY_IDX(node, 1), \
+    GPIO_DT_SPEC_GET(node, closed_limit_gpios), PWM_DT_SPEC_GET_BY_IDX(node, 0), \
     !DT_PROP(node, open_counterclockwise)}
-#define CHECK_IO(node) BUILD_ASSERT(DT_PROP_LEN(node, pwms) == 2, "BTS7960 needs two PWM channels");
-#else
-#define VALVE_IO(node) {GPIO_DT_SPEC_GET(node, open_limit_gpios), \
-    GPIO_DT_SPEC_GET(node, closed_limit_gpios), {}, PWM_DT_SPEC_GET_BY_IDX(node, 0), {}, \
-    !DT_PROP(node, open_counterclockwise)}
-#define CHECK_IO(node) BUILD_ASSERT(DT_PROP_LEN(node, pwms) == 1 && \
-    !DT_NODE_HAS_PROP(node, enable_gpios), "RC PWM needs one signal and no enable");
-#endif
+#define CHECK_IO(node) BUILD_ASSERT(DT_PROP_LEN(node, pwms) == 1, "RC PWM needs one signal");
 
 DT_FOREACH_CHILD(DT_PATH(valves), CHECK_IO)
 constexpr ValveIo valves[] = {
@@ -57,24 +45,17 @@ int setPwm(const pwm_dt_spec &pwm, uint32_t pulseNs) {
 }
 
 /*
- * Stop a valve according to its driver: disable and clear a bridge, or command RC neutral.
+ * Stop a valve by commanding continuous RC neutral.
  * Args: index - zero-based valve index.
  * Returns: The first negative GPIO/PWM error, or zero when every stop output succeeds.
  */
 int stopValve(unsigned index) {
     const ValveIo &io = valves[index];
-    if constexpr (motor::kBts7960) {
-        /* Attempt every stop output even if disabling one of them fails. */
-        const int enable = gpio_pin_set_dt(&io.enable, 0);
-        const int primary = setPwm(io.primary, 0);
-        const int secondary = setPwm(io.secondary, 0);
-        return enable < 0 ? enable : primary < 0 ? primary : secondary;
-    }
     return setPwm(io.primary, motor::kNeutralUs * 1000);
 }
 
 /*
- * Apply a new direction only after disabling/clearing both bridge legs; RC drivers use one pulse.
+ * Apply the pulse width for the requested logical direction.
  * Args: index - zero-based valve index; motion - requested logical direction.
  * Returns: Zero on success or the first negative GPIO/PWM error.
  */
@@ -82,20 +63,6 @@ int apply(unsigned index, valve::Motion motion) {
     if (motion == valve::Motion::Stopped) return stopValve(index);
     const ValveIo &io = valves[index];
     const motor::Output output = motor::outputFor(motion, io.openClockwise);
-    if constexpr (motor::kBts7960) {
-        int result = gpio_pin_set_dt(&io.enable, 0);
-        if (result < 0) return result;
-        /* Clear both legs before applying a direction, with the bridge disabled. */
-        result = setPwm(io.primary, 0);
-        if (result < 0) return result;
-        result = setPwm(io.secondary, 0);
-        if (result < 0) return result;
-        result = setPwm(io.primary, output.primaryNs);
-        if (result < 0) return result;
-        result = setPwm(io.secondary, output.secondaryNs);
-        if (result < 0) return result;
-        return gpio_pin_set_dt(&io.enable, 1);
-    }
     return setPwm(io.primary, output.primaryNs);
 }
 
@@ -112,7 +79,7 @@ void stopAll() {
 }
 
 /*
- * Sample both active-low end stops and return their asserted states.
+ * A high input means its normally-closed limit circuit is open: limit hit or broken wire.
  * Args: index - zero-based valve index; limits - receives the sampled states.
  * Returns: Zero on success or the GPIO driver's negative errno.
  */
@@ -141,31 +108,17 @@ void latchFault(unsigned index, int error) {
 namespace hardware {
 
 /*
- * Validate devices, hold BTS bridges disabled, stop all motors, and sample initial limits.
+ * Validate devices, command neutral to all motors, and sample initial limits.
  * Returns failure before the supervisor or network can start if any required setup fails.
  */
 int initialize() {
     /* Check every device before configuring outputs, so missing hardware cannot partially start. */
     for (const ValveIo &io : valves) {
         if (!gpio_is_ready_dt(&io.openLimit) || !gpio_is_ready_dt(&io.closedLimit) ||
-            !pwm_is_ready_dt(&io.primary) ||
-            (motor::kBts7960 && (!gpio_is_ready_dt(&io.enable) ||
-                               !pwm_is_ready_dt(&io.secondary)))) {
+            !pwm_is_ready_dt(&io.primary)) {
             LOG_ERR("Required GPIO/PWM device is not ready");
             return -ENODEV;
         }
-    }
-    if constexpr (motor::kBts7960) {
-        /* Drive all bridge enables inactive before touching PWM channels or limits. */
-        int firstError = 0;
-        for (const ValveIo &io : valves) {
-            const int result = gpio_pin_configure_dt(&io.enable, GPIO_OUTPUT_INACTIVE);
-            if (result < 0) {
-                LOG_ERR("Bridge enable configuration failed: %d", result);
-                if (firstError == 0) firstError = result;
-            }
-        }
-        if (firstError < 0) return firstError;
     }
     /* Set safe stopped outputs first, then configure/sample limits for each valve. */
     for (unsigned index = 0; index < motor::kValveCount; ++index) {

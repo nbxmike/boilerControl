@@ -1,9 +1,8 @@
 # Copy to local.conf (Git-ignored). Use a unique client ID for each device.
 # Select one controller for all four valves:
-# BTS7960: dual-PWM bridge with separate enable (ESP32-S3 only).
 # VICTOR_SPX: FRC single-signal PWM; TALON_SRX: FRC single-signal PWM.
 # JAGUAR_GREY: Jaguar Grey single-signal PWM.
-# VICTOR_888: Victor 888 single-signal PWM; VICTOR_884: Victor 884 single-signal PWM.
+# VICTOR_888: Victor 888 single-signal PWM (default); VICTOR_884: Victor 884 single-signal PWM.
 CONFIG_APP_MOTOR_CONTROLLER="VICTOR_888"
 CONFIG_APP_WIFI_SSID="your-ssid"
 CONFIG_APP_WIFI_PASSWORD="your-wifi-password"

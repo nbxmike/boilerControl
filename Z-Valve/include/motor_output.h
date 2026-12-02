@@ -2,7 +2,6 @@
 
 #include "valve_control.h"
 
-#define MOTOR_CONTROLLER_BTS7960 1
 #define MOTOR_CONTROLLER_VICTOR_SPX 2
 #define MOTOR_CONTROLLER_TALON_SRX 3
 #define MOTOR_CONTROLLER_JAGUAR_GREY 4
@@ -10,11 +9,10 @@
 #define MOTOR_CONTROLLER_VICTOR_884 6
 
 #ifndef MOTOR_CONTROLLER
-#define MOTOR_CONTROLLER MOTOR_CONTROLLER_BTS7960
+#define MOTOR_CONTROLLER MOTOR_CONTROLLER_VICTOR_888
 #endif
 
-#if MOTOR_CONTROLLER != MOTOR_CONTROLLER_BTS7960 && \
-    MOTOR_CONTROLLER != MOTOR_CONTROLLER_VICTOR_SPX && \
+#if MOTOR_CONTROLLER != MOTOR_CONTROLLER_VICTOR_SPX && \
     MOTOR_CONTROLLER != MOTOR_CONTROLLER_TALON_SRX && \
     MOTOR_CONTROLLER != MOTOR_CONTROLLER_JAGUAR_GREY && \
     MOTOR_CONTROLLER != MOTOR_CONTROLLER_VICTOR_888 && \
@@ -27,8 +25,6 @@
 #endif
 
 namespace motor {
-
-constexpr bool kBts7960 = MOTOR_CONTROLLER == MOTOR_CONTROLLER_BTS7960;
 
 #if MOTOR_CONTROLLER == MOTOR_CONTROLLER_JAGUAR_GREY
 constexpr uint32_t kDefaultReverseUs = 697; // Reverse-command pulse width (us).
@@ -61,7 +57,7 @@ constexpr uint32_t kDefaultPeriodUs = 5050; // PWM frame: 5.05 ms, approximately
 #define FRC_PWM_FORWARD_US motor::kDefaultForwardUs
 #endif
 
-constexpr uint32_t kPwmFrequencyHz = kBts7960 ? 20000 :
+constexpr uint32_t kPwmFrequencyHz =
     (1000000UL + FRC_PWM_PERIOD_US / 2) / FRC_PWM_PERIOD_US;
 // ESP32 LEDC selects integer Hz; use that same frame when calculating pulse duty.
 constexpr uint32_t kPeriodNs = 1000000000UL / kPwmFrequencyHz;
@@ -73,13 +69,9 @@ constexpr uint32_t kReversalDelayMs = 100;
 constexpr uint32_t kMaxTravelMs = 120000;
 constexpr uint32_t kStatusIntervalMs = 60000;
 constexpr unsigned kValveCount = 4;
-constexpr uint32_t kMotorDuty = 255;
-constexpr uint32_t kMotorPulseNs = kPeriodNs * kMotorDuty / 255;
 
 constexpr const char *kControllerName =
-#if MOTOR_CONTROLLER == MOTOR_CONTROLLER_BTS7960
-    "BTS7960";
-#elif MOTOR_CONTROLLER == MOTOR_CONTROLLER_VICTOR_SPX
+#if MOTOR_CONTROLLER == MOTOR_CONTROLLER_VICTOR_SPX
     "Victor SPX";
 #elif MOTOR_CONTROLLER == MOTOR_CONTROLLER_TALON_SRX
     "Talon SRX";
@@ -91,7 +83,6 @@ constexpr const char *kControllerName =
     "Victor 884";
 #endif
 
-static_assert(kMotorDuty > 0 && kMotorDuty <= 255, "Invalid BTS7960 duty");
 static_assert(FRC_PWM_PERIOD_US >= 5000 && FRC_PWM_PERIOD_US <= 30000,
               "RC PWM frame must be 5-30 ms");
 static_assert(kReverseUs >= 500 && kReverseUs < kNeutralUs &&
@@ -101,8 +92,6 @@ static_assert(kSpeedPermille > 0 && kSpeedPermille <= 1000, "Invalid RC PWM spee
 
 struct Output {
     uint32_t primaryNs;
-    uint32_t secondaryNs;
-    bool enabled;
 };
 
 /*
@@ -110,21 +99,17 @@ struct Output {
  * Args:
  * motion - requested motion.
  * openClockwise - whether opening is clockwise.
- * Returns: PWM pulse widths in ns and whether the output should be enabled.
+ * Returns: The RC PWM pulse width in ns; stopped motion emits neutral.
  */
 inline Output outputFor(valve::Motion motion, bool openClockwise) {
     const bool clockwise = (motion == valve::Motion::Opening) == openClockwise;
-    if (kBts7960) {
-        if (motion == valve::Motion::Stopped) return {0, 0, false};
-        return {clockwise ? kMotorPulseNs : 0, clockwise ? 0 : kMotorPulseNs, true};
-    }
     uint32_t pulseUs = kNeutralUs;
     if (motion != valve::Motion::Stopped) {
         pulseUs = clockwise
             ? kNeutralUs + (kForwardUs - kNeutralUs) * kSpeedPermille / 1000
             : kNeutralUs - (kNeutralUs - kReverseUs) * kSpeedPermille / 1000;
     }
-    return {pulseUs * 1000, 0, motion != valve::Motion::Stopped};
+    return {pulseUs * 1000};
 }
 
 }

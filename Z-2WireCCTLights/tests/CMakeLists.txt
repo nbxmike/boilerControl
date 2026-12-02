@@ -1,0 +1,23 @@
+cmake_minimum_required(VERSION 3.20)
+project(strip_host_tests LANGUAGES C)
+enable_testing()
+
+set(ZEPHYR_BASE "${CMAKE_CURRENT_SOURCE_DIR}/../../zephyr" CACHE PATH "Zephyr source used by the firmware")
+if(NOT EXISTS "${ZEPHYR_BASE}/lib/utils/json.c")
+  message(FATAL_ERROR "Set ZEPHYR_BASE to the firmware's Zephyr source tree")
+endif()
+add_library(zephyr_json STATIC "${ZEPHYR_BASE}/lib/utils/json.c")
+target_include_directories(zephyr_json PUBLIC "${ZEPHYR_BASE}/include")
+# Compile the portable JSON library for the host; no mocked parser or generated MCU headers.
+target_compile_definitions(zephyr_json PUBLIC CONFIG_ARCH_POSIX=1 __ASSERT_LEVEL=0)
+# Only the encoder's formatting dependency needs a host equivalent; parsing is unchanged.
+target_compile_definitions(zephyr_json PRIVATE snprintk=snprintf)
+add_executable(strip_tests test_strip.c ../src/strip_control.c)
+target_include_directories(strip_tests PRIVATE ../include)
+target_link_libraries(strip_tests PRIVATE zephyr_json)
+target_compile_features(strip_tests PRIVATE c_std_99)
+target_compile_options(strip_tests PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+if(NOT WIN32)
+  target_link_libraries(strip_tests PRIVATE m)
+endif()
+add_test(NAME strip_commands_and_pwm COMMAND strip_tests)

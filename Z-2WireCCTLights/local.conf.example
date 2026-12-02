@@ -1,0 +1,9 @@
+# Copy to local.conf and supply this application's Wi-Fi, MQTT, and SNTP settings.
+# This file intentionally contains placeholders only; never commit real credentials.
+CONFIG_STRIP_WIFI_SSID="YOUR_WIFI_SSID"
+CONFIG_STRIP_WIFI_PASSWORD="YOUR_WIFI_PASSWORD"
+CONFIG_STRIP_MQTT_HOST="192.0.2.1"
+CONFIG_STRIP_MQTT_PORT=1883
+CONFIG_STRIP_MQTT_USERNAME=""
+CONFIG_STRIP_MQTT_PASSWORD=""
+CONFIG_STRIP_SNTP_HOST="pool.ntp.org"

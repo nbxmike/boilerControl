@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(valve_host_tests LANGUAGES CXX)
 enable_testing()
 
-foreach(model BTS7960 VICTOR_SPX TALON_SRX JAGUAR_GREY VICTOR_888 VICTOR_884)
+foreach(model VICTOR_SPX TALON_SRX JAGUAR_GREY VICTOR_888 VICTOR_884)
   add_executable(valve_model_${model} test_valve_control.cpp)
   target_include_directories(valve_model_${model} PRIVATE ../include)
   target_compile_features(valve_model_${model} PRIVATE cxx_std_17)

@@ -86,23 +86,23 @@
     valves {
         valve1: valve1 {
             compatible = "valve-controller";
-            open-limit-gpios = <&gpio1 7 GPIO_ACTIVE_LOW>;
-            closed-limit-gpios = <&gpio1 8 GPIO_ACTIVE_LOW>;
+            open-limit-gpios = <&gpio1 7 GPIO_ACTIVE_HIGH>;
+            closed-limit-gpios = <&gpio1 8 GPIO_ACTIVE_HIGH>;
         };
         valve2: valve2 {
             compatible = "valve-controller";
-            open-limit-gpios = <&gpio1 9 GPIO_ACTIVE_LOW>;
-            closed-limit-gpios = <&gpio1 10 GPIO_ACTIVE_LOW>;
+            open-limit-gpios = <&gpio1 9 GPIO_ACTIVE_HIGH>;
+            closed-limit-gpios = <&gpio1 10 GPIO_ACTIVE_HIGH>;
         };
         valve3: valve3 {
             compatible = "valve-controller";
-            open-limit-gpios = <&gpio1 15 GPIO_ACTIVE_LOW>;
-            closed-limit-gpios = <&gpio1 16 GPIO_ACTIVE_LOW>;
+            open-limit-gpios = <&gpio1 15 GPIO_ACTIVE_HIGH>;
+            closed-limit-gpios = <&gpio1 16 GPIO_ACTIVE_HIGH>;
         };
         valve4: valve4 {
             compatible = "valve-controller";
-            open-limit-gpios = <&gpio0 21 GPIO_ACTIVE_LOW>;
-            closed-limit-gpios = <&gpio1 6 GPIO_ACTIVE_LOW>;
+            open-limit-gpios = <&gpio0 21 GPIO_ACTIVE_HIGH>;
+            closed-limit-gpios = <&gpio1 6 GPIO_ACTIVE_HIGH>;
         };
     };
 };

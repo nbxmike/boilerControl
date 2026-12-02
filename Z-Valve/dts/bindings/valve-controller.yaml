@@ -1,20 +1,19 @@
-description: One bidirectional valve and its active-low end stops
+description: One bidirectional valve and its normally-closed, active-high limit circuits
 compatible: "valve-controller"
 include: base.yaml
 properties:
   pwms:
     type: phandle-array
     required: true
-    description: RPWM and LPWM for BTS7960, or one RC PWM signal
-  enable-gpios:
-    type: phandle-array
-    description: One output driving both enables of a BTS7960 module
+    description: One RC PWM signal
   open-limit-gpios:
     type: phandle-array
     required: true
+    description: Pulled high when the open-limit contact or its wiring opens
   closed-limit-gpios:
     type: phandle-array
     required: true
+    description: Pulled high when the closed-limit contact or its wiring opens
   open-counterclockwise:
     type: boolean
     description: Reverse this valve's logical opening direction

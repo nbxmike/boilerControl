@@ -22,8 +22,8 @@ motor-side 5 V supply. They are functional alternatives, not pin-compatible
 replacements for 74AHCT125/244. Normal bypass capacitors, enable-pin biasing,
 pull-downs, and PCB isolation clearances are still required.
 
-All shortlisted signal paths are much faster than the firmware's 20 kHz BTS7960
-PWM or approximately 99/198 Hz FRC PWM. Maintain a noninverting signal path;
+All shortlisted signal paths are much faster than the firmware's approximately
+99/198 Hz FRC PWM. Maintain a noninverting signal path;
 check pulse-width distortion and output loading rather than pursuing high data
 rates for their own sake.
 
@@ -44,11 +44,10 @@ modules are not substitutes for ordinary unidirectional PWM/GPIO isolators.
 ## Application Constraints
 
 - Four FRC PWM outputs require four forward channels: one four-channel device if all motor-side signal returns may share a domain.
-- Four BTS7960 boards require twelve forward channels: RPWM, LPWM, and the tied enable pair per motor. Three four-channel devices suffice if output-side ground/power can be shared.
 - Four channels usually share their side's ground. They isolate the ESP32 domain from the motor domain, not the four motors from one another. Independently isolated motor domains require separate barriers and power arrangements.
 - Do not carry the existing shared-ground instructions across an added isolation barrier. Output ground connects to the motor controller's signal return; ESP32 ground stays on the input side. A common-ground power supply, USB connection, grounded scope, or other wiring path can bypass isolation.
 - The eight limit inputs are not isolated by adding isolators only to motor outputs. Keep dry-contact wiring in the ESP32 domain or provide appropriate isolation for motor-domain sensor signals.
-- Choose default-low behavior and retain suitable pull-downs, especially on BTS7960 enable inputs. Default-low is not a guarantee of safe behavior for every power-up, reset, disabled-output, or supply-loss condition; verify the specific truth tables and complete hardware behavior.
+- Choose default-low behavior and retain suitable pull-downs. Default-low is not a guarantee of safe behavior for every power-up, reset, disabled-output, or supply-loss condition; verify the specific truth tables and complete hardware behavior.
 - For FRC controllers, low means loss of pulses, not neutral. Stopping then depends on the motor controller's signal-loss timeout. A signal isolator does not synthesize neutral PWM or implement an emergency stop.
 - Integrated isolated power is for the interface and other explicitly budgeted small loads, not the motor. Respect converter mode/current limits, bypassing, and EMI/layout recommendations; do not parallel isolated converter outputs without explicit datasheet permission.
 - An isolator's push-pull outputs are logic outputs, not long-cable industrial line drivers. Check the actual controller input and cable load.

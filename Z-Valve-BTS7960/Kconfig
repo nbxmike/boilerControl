@@ -1,0 +1,45 @@
+mainmenu "ESP32-S3 BTS7960 four-valve controller"
+
+source "Kconfig.zephyr"
+
+menu "Valve network configuration"
+
+config APP_WIFI_SSID
+	string "Wi-Fi SSID"
+	default ""
+
+config APP_WIFI_PASSWORD
+	string "Wi-Fi WPA2 password (empty for an open network)"
+	default ""
+
+config APP_MQTT_HOST
+	string "MQTT broker IPv4 address or hostname"
+	default ""
+
+config APP_MQTT_PORT
+	int "MQTT TCP port"
+	range 1 65535
+	default 1883
+
+config APP_MQTT_AUTH
+	bool "Use MQTT username and password"
+
+config APP_MQTT_USERNAME
+	string "MQTT username"
+	depends on APP_MQTT_AUTH
+	default ""
+
+config APP_MQTT_PASSWORD
+	string "MQTT password"
+	depends on APP_MQTT_AUTH
+	default ""
+
+config APP_MQTT_CLIENT_ID
+	string "Unique MQTT client ID"
+	default "heater-valves-bts7960"
+
+config APP_MQTT_ROOT
+	string "MQTT root topic (no wildcards or trailing slash)"
+	default "heater-valves-bts7960"
+
+endmenu

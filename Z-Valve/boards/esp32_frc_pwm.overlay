@@ -11,26 +11,26 @@
         valve1: valve1 {
             compatible = "valve-controller";
             pwms = <&ledc0 0 PWM_USEC(10100) PWM_POLARITY_NORMAL>;
-            open-limit-gpios = <&gpio1 0 GPIO_ACTIVE_LOW>;
-            closed-limit-gpios = <&gpio1 1 GPIO_ACTIVE_LOW>;
+            open-limit-gpios = <&gpio1 0 GPIO_ACTIVE_HIGH>;
+            closed-limit-gpios = <&gpio1 1 GPIO_ACTIVE_HIGH>;
         };
         valve2: valve2 {
             compatible = "valve-controller";
             pwms = <&ledc0 1 PWM_USEC(10100) PWM_POLARITY_NORMAL>;
-            open-limit-gpios = <&gpio1 2 GPIO_ACTIVE_LOW>;
-            closed-limit-gpios = <&gpio1 3 GPIO_ACTIVE_LOW>;
+            open-limit-gpios = <&gpio1 2 GPIO_ACTIVE_HIGH>;
+            closed-limit-gpios = <&gpio1 3 GPIO_ACTIVE_HIGH>;
         };
         valve3: valve3 {
             compatible = "valve-controller";
             pwms = <&ledc0 2 PWM_USEC(10100) PWM_POLARITY_NORMAL>;
-            open-limit-gpios = <&gpio1 4 GPIO_ACTIVE_LOW>;
-            closed-limit-gpios = <&gpio1 7 GPIO_ACTIVE_LOW>;
+            open-limit-gpios = <&gpio1 4 GPIO_ACTIVE_HIGH>;
+            closed-limit-gpios = <&gpio1 7 GPIO_ACTIVE_HIGH>;
         };
         valve4: valve4 {
             compatible = "valve-controller";
             pwms = <&ledc0 3 PWM_USEC(10100) PWM_POLARITY_NORMAL>;
-            open-limit-gpios = <&gpio0 27 GPIO_ACTIVE_LOW>;
-            closed-limit-gpios = <&gpio0 14 GPIO_ACTIVE_LOW>;
+            open-limit-gpios = <&gpio0 27 GPIO_ACTIVE_HIGH>;
+            closed-limit-gpios = <&gpio0 14 GPIO_ACTIVE_HIGH>;
         };
     };
 };

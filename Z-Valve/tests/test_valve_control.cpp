@@ -130,27 +130,18 @@ int main() {
         const motor::Output stopped = motor::outputFor(Motion::Stopped, clockwise);
         const motor::Output opening = motor::outputFor(Motion::Opening, clockwise);
         const motor::Output closing = motor::outputFor(Motion::Closing, clockwise);
-        assert(!stopped.enabled && opening.enabled && closing.enabled);
-        if constexpr (motor::kBts7960) {
-            assert(stopped.primaryNs == 0 && stopped.secondaryNs == 0);
-            assert(opening.primaryNs == closing.secondaryNs);
-            assert(opening.secondaryNs == closing.primaryNs);
-            assert(opening.primaryNs == (clockwise ? motor::kMotorPulseNs : 0));
-        } else {
-            assert(stopped.primaryNs == motor::kNeutralUs * 1000);
-            const uint32_t forward = (motor::kNeutralUs +
-                (motor::kForwardUs - motor::kNeutralUs) * motor::kSpeedPermille / 1000) * 1000;
-            const uint32_t reverse = (motor::kNeutralUs -
-                (motor::kNeutralUs - motor::kReverseUs) * motor::kSpeedPermille / 1000) * 1000;
-            assert(opening.primaryNs == (clockwise ? forward : reverse));
-            assert(closing.primaryNs == (clockwise ? reverse : forward));
-            assert(opening.secondaryNs == 0 && closing.secondaryNs == 0);
-            assert(opening.primaryNs < motor::kPeriodNs && closing.primaryNs < motor::kPeriodNs);
-            // Matching integer-Hz frames keeps duty-to-pulse error below one nanosecond.
-            const uint64_t reconstructed = static_cast<uint64_t>(forward) * 1000000000ULL /
-                (static_cast<uint64_t>(motor::kPeriodNs) * motor::kPwmFrequencyHz);
-            assert(reconstructed >= forward && reconstructed <= forward + 1);
-        }
+        assert(stopped.primaryNs == motor::kNeutralUs * 1000);
+        const uint32_t forward = (motor::kNeutralUs +
+            (motor::kForwardUs - motor::kNeutralUs) * motor::kSpeedPermille / 1000) * 1000;
+        const uint32_t reverse = (motor::kNeutralUs -
+            (motor::kNeutralUs - motor::kReverseUs) * motor::kSpeedPermille / 1000) * 1000;
+        assert(opening.primaryNs == (clockwise ? forward : reverse));
+        assert(closing.primaryNs == (clockwise ? reverse : forward));
+        assert(opening.primaryNs < motor::kPeriodNs && closing.primaryNs < motor::kPeriodNs);
+        // Matching integer-Hz frames keeps duty-to-pulse error below one nanosecond.
+        const uint64_t reconstructed = static_cast<uint64_t>(forward) * 1000000000ULL /
+            (static_cast<uint64_t>(motor::kPeriodNs) * motor::kPwmFrequencyHz);
+        assert(reconstructed >= forward && reconstructed <= forward + 1);
     }
     printf("Valve behavior tests passed (%s).\n", motor::kControllerName);
 }

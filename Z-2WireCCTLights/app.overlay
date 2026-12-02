@@ -1,0 +1,64 @@
+#include <zephyr/dt-bindings/pwm/pwm.h>
+#include <zephyr/dt-bindings/pinctrl/esp32-pinctrl.h>
+#include "include/board_pins.h"
+
+/ {
+    chosen {
+        zephyr,display = &sh1106;
+    };
+
+    strip_outputs {
+        compatible = "pwm-leds";
+        warm_output: warm {
+            pwms = <&mcpwm0 STRIP_WARM_CHANNEL STRIP_PWM_PERIOD_NS STRIP_WARM_PWM_FLAGS>;
+        };
+        cool_output: cool {
+            pwms = <&mcpwm0 STRIP_COOL_CHANNEL STRIP_PWM_PERIOD_NS STRIP_COOL_PWM_FLAGS>;
+        };
+    };
+
+};
+
+&pinctrl {
+    strip_pwm_pins: strip_pwm_pins {
+        group1 {
+            pinmux = <ESP32_PINMUX(STRIP_WARM_GPIO, ESP_NOSIG, ESP_PWM0_OUT0A)>,
+                     <ESP32_PINMUX(STRIP_COOL_GPIO, ESP_NOSIG, ESP_PWM0_OUT0B)>;
+            output-enable;
+        };
+    };
+};
+
+&mcpwm0 {
+    status = "okay";
+    pinctrl-0 = <&strip_pwm_pins>;
+    pinctrl-names = "default";
+    prescale = <0>;
+    /* Divide the 160 MHz timer by four so a 1 ms frame fits its 16-bit count. */
+    prescale-timer0 = <3>;
+};
+
+/* GPIO18/19 carry the two bridge inputs; these unused peripherals may be reassigned. */
+&spi2 { status = "disabled"; };
+&spi3 { status = "disabled"; };
+&uart1 { status = "disabled"; };
+&uart2 { status = "disabled"; };
+
+&i2c0 {
+    status = "okay";
+    sh1106: sh1106@3c {
+        compatible = "sinowealth,sh1106";
+        reg = <0x3c>;
+        width = <128>;
+        height = <64>;
+        segment-offset = <2>;
+        page-offset = <0>;
+        display-offset = <0>;
+        multiplex-ratio = <63>;
+        prechargep = <0x22>;
+        oscillator-freq = <0x50>;
+        segment-remap;
+        com-invdir;
+        ready-time-ms = <100>;
+    };
+};
