@@ -1,0 +1,19 @@
+description: One CAN valve motor and two normally-closed limit circuits
+compatible: "valve-controller"
+include: base.yaml
+properties:
+  can-device-id:
+    type: int
+    required: true
+    description: Preconfigured CAN motor device number (0-62); each valve must be unique
+  open-limit-gpios:
+    type: phandle-array
+    required: true
+    description: Pulled high when the open-limit contact or its wiring opens
+  closed-limit-gpios:
+    type: phandle-array
+    required: true
+    description: Pulled high when the closed-limit contact or its wiring opens
+  open-counterclockwise:
+    type: boolean
+    description: Reverse this valve's logical opening direction

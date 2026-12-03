@@ -1,0 +1,43 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Zephyr: Build",
+            "type": "process",
+            "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+            "args": ["-m", "west", "build", "-p", "auto", "-b", "esp32_devkitc/esp32/procpu", "-d", "build", "."],
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": {
+                    "ZEPHYR_BASE": "${workspaceFolder}\\..\\zephyr",
+                    "ZEPHYR_TOOLCHAIN_VARIANT": "zephyr"
+                }
+            },
+            "group": {"kind": "build", "isDefault": true},
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "Zephyr: Flash",
+            "type": "process",
+            "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+            "args": ["-m", "west", "flash", "-d", "build", "--esp-device", "${input:serialPort}"],
+            "dependsOn": "Zephyr: Build",
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": {
+                    "ZEPHYR_BASE": "${workspaceFolder}\\..\\zephyr",
+                    "ZEPHYR_TOOLCHAIN_VARIANT": "zephyr"
+                }
+            },
+            "problemMatcher": []
+        }
+    ],
+    "inputs": [
+        {
+            "id": "serialPort",
+            "type": "promptString",
+            "description": "Classic ESP32 serial port; verify chip identity before flashing",
+            "default": "COM24"
+        }
+    ]
+}

@@ -1,0 +1,94 @@
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <dt-bindings/pinctrl/esp32-pinctrl.h>
+
+/ {
+    chosen {
+        zephyr,display = &sh1106;
+        zephyr,canbus = &twai;
+    };
+    valves {
+        valve1: valve1 {
+            compatible = "valve-controller";
+            can-device-id = <1>;
+            open-limit-gpios = <&gpio1 0 GPIO_ACTIVE_HIGH>;
+            closed-limit-gpios = <&gpio1 1 GPIO_ACTIVE_HIGH>;
+        };
+        valve2: valve2 {
+            compatible = "valve-controller";
+            can-device-id = <2>;
+            open-limit-gpios = <&gpio1 2 GPIO_ACTIVE_HIGH>;
+            closed-limit-gpios = <&gpio1 3 GPIO_ACTIVE_HIGH>;
+        };
+        valve3: valve3 {
+            compatible = "valve-controller";
+            can-device-id = <3>;
+            open-limit-gpios = <&gpio1 4 GPIO_ACTIVE_HIGH>;
+            closed-limit-gpios = <&gpio1 7 GPIO_ACTIVE_HIGH>;
+        };
+        valve4: valve4 {
+            compatible = "valve-controller";
+            can-device-id = <4>;
+            open-limit-gpios = <&gpio0 27 GPIO_ACTIVE_HIGH>;
+            closed-limit-gpios = <&gpio0 14 GPIO_ACTIVE_HIGH>;
+        };
+    };
+};
+
+&psram0 { status = "disabled"; };
+&ledc0 { status = "disabled"; };
+&spi2 { status = "disabled"; };
+&esp32_bt_hci { status = "disabled"; };
+
+&i2c0 {
+    sh1106: sh1106@3c {
+        compatible = "sinowealth,sh1106";
+        reg = <0x3c>;
+        width = <128>;
+        height = <64>;
+        segment-offset = <2>;
+        page-offset = <0>;
+        display-offset = <0>;
+        multiplex-ratio = <63>;
+        segment-remap;
+        com-invdir;
+        prechargep = <0x22>;
+    };
+};
+
+&pinctrl {
+    valve_can: valve_can {
+        tx {
+            pinmux = <TWAI_TX_GPIO4>;
+            output-enable;
+        };
+        rx {
+            pinmux = <TWAI_RX_GPIO13>;
+            input-enable;
+        };
+    };
+    reserved_spi: reserved_spi {
+        tx {
+            pinmux = <SPIM3_SCLK_GPIO18>, <SPIM3_MOSI_GPIO23>;
+            output-enable;
+        };
+        rx {
+            pinmux = <SPIM3_MISO_GPIO19>;
+            input-enable;
+        };
+    };
+};
+
+&twai {
+    status = "okay";
+    pinctrl-0 = <&valve_can>;
+    pinctrl-names = "default";
+    bitrate = <1000000>;
+};
+
+/* Future SPI target: SCLK18, MISO19, MOSI23, CS25, IRQ26. Not driven yet. */
+&spi3 {
+    status = "disabled";
+    pinctrl-0 = <&reserved_spi>;
+    pinctrl-names = "default";
+    cs-gpios = <&gpio0 25 GPIO_ACTIVE_LOW>;
+};
