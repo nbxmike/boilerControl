@@ -1,16 +1,13 @@
 {
     "C_Cpp.default.compileCommands": "${workspaceFolder}\\build\\compile_commands.json",
-    "C_Cpp.default.compilerPath": "D:\\Tools\\zephyr-sdk-1.0.1\\gnu\\xtensa-espressif_esp32_zephyr-elf\\bin\\xtensa-espressif_esp32_zephyr-elf-gcc.exe",
-    "python.defaultInterpreterPath": "D:\\SideQuests\\MQTTs\\ESP32\\Z-Valve\\.venv\\Scripts\\python.exe",
+    "python.defaultInterpreterPath": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
     "terminal.integrated.env.windows": {
-        "PATH": "D:\\SideQuests\\MQTTs\\ESP32\\Z-Valve\\.venv\\Scripts;${env:LOCALAPPDATA}\\Microsoft\\WinGet\\Packages\\oss-winget.dtc_Microsoft.Winget.Source_8wekyb3d8bbwe\\usr\\bin;${env:PATH}",
-        "WEST_PYTHON": "D:\\SideQuests\\MQTTs\\ESP32\\Z-Valve\\.venv\\Scripts\\python.exe"
+        "PATH": "${workspaceFolder}\\.venv\\Scripts;${env:PATH}",
+        "WEST_PYTHON": "${workspaceFolder}\\.venv\\Scripts\\python.exe"
     },
     "cmake.configureEnvironment": {
-        "PATH": "D:\\SideQuests\\MQTTs\\ESP32\\Z-Valve\\.venv\\Scripts;${env:LOCALAPPDATA}\\Microsoft\\WinGet\\Packages\\oss-winget.dtc_Microsoft.Winget.Source_8wekyb3d8bbwe\\usr\\bin;${env:PATH}",
-        "WEST_PYTHON": "D:\\SideQuests\\MQTTs\\ESP32\\Z-Valve\\.venv\\Scripts\\python.exe",
-        "ZEPHYR_BASE": "${workspaceFolder}\\..\\zephyr",
-        "ZEPHYR_TOOLCHAIN_VARIANT": "zephyr",
-        "ZEPHYR_SDK_INSTALL_DIR": "D:\\Tools\\zephyr-sdk-1.0.1"
+        "PATH": "${workspaceFolder}\\.venv\\Scripts;${env:PATH}",
+        "WEST_PYTHON": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+        "ZEPHYR_TOOLCHAIN_VARIANT": "zephyr"
     }
 }

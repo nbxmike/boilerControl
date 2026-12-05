@@ -6,6 +6,11 @@ cool-white channels, combines them with PWM for tunable-white lighting, and
 connects to Wi-Fi and an MQTT broker for control and reporting.
 An optional local SH1106 OLED reports network, MQTT, and lighting status.
 
+The firmware originated within a collection of ESP32 projects and adopted the
+MQTT topic structure of the virtual light in
+[kitchenSpecter.py](Sample/kitchenSpecter.py). It is maintained as a standalone
+application; the sample is a historical reference, not a build dependency.
+
 The generic build target is `esp32_devkitc/esp32/procpu` (ESP32, not ESP32-S2 / ESP32-S3 / ESP32-C3 / etc).  Commercially available hardware is readily available at the time of this writing from source such as aliexpress and e-bay.  It is generically often called the "ESP32 MOSFET X4 board"
 
 ![ESP32 MOSFET X4 board, front view](Hardware/JESSINIE_ESP32_MOS_X4_Front.png)
@@ -111,9 +116,7 @@ continues without further display updates.
 
 ## MQTT contract
 
-The reference file is named [kitchenSpecter.py](Sample/kitchenSpecter.py) in this
-checkout. Topics retain its case and structure, replacing `kitchenGhostly` with
-`KitchenLedStrip`.
+Topics use the device name `KitchenLedStrip` and are case-sensitive.
 
 | Subscribe | Payload / behavior |
 | --- | --- |
@@ -155,10 +158,9 @@ or temperature flag.
 
 Retained discovery is published to
 `homeassistant/light/KitchenLedStrip/light/config`, with JSON schema,
-brightness scale 254 and the sample's mired range. The physical device has
-its own `esp32_CCTLedStrip_01` unique ID; the sample's virtual ID is not reused.
-Discovery advertises the standard `color_temp` mode while state preserves the
-sample's `"color_mode":"ct"` field.
+brightness scale 254 and a range of 153 to 454 mireds. The device's unique ID
+is `esp32_CCTLedStrip_01`. Discovery advertises the standard `color_temp`
+mode while state reports `"color_mode":"ct"`.
 
 The client ID is `CCTLedStrip`; the broker host, TCP port, and optional
 username/password come from `local.conf`. MQTT keepalive is 30 seconds.
@@ -170,10 +172,9 @@ temperature survive. Settings are RAM-only; a reboot restores OFF, brightness
 
 Subscriptions request QoS 1; incoming QoS 0/1 is supported. QoS 1 is acknowledged
 after the complete payload is consumed. Commands must be **non-retained**;
-retained replays are logged and handled like the sample. Oversized commands
+retained replays are logged and processed. Oversized commands
 (over 512 bytes), unsupported QoS, and incomplete payloads close the connection.
-Invalid values are logged and rejected **atomically**, rather than preserving
-the sample's partial-update bug on malformed combined commands.
+Invalid values are logged and rejected **atomically**.
 
 UTC comes from an independent SNTP worker. Before the first successful query,
 `time_utc` is explicitly `null`, never an invented 1970 timestamp; later state
@@ -188,20 +189,21 @@ isolated LAN; TLS and provisioning are not implemented.
 ## Build and VS Code
 
 Open [CCTLedStrip.code-workspace](CCTLedStrip.code-workspace).
-This application uses the existing west workspace at the parent ESP32 folder,
-including its Zephyr and module checkout; it does not change the workspace's
-existing manifest.
+This application can live outside the independently installed Zephyr west
+workspace it uses.
 
 To rebuild, install/use:
 
-- The Zephyr 4.5.0 source tree and modules from the parent west workspace.
-- Python 3.12 or newer, `west`, and the Python packages in
-  [requirements.txt](../zephyr/scripts/requirements.txt).
+- A Zephyr 4.5.0 west workspace with its matching modules, including
+  `hal_espressif`, `mbedtls`, and `tf-psa-crypto`. Set `ZEPHYR_BASE` to
+  its `zephyr` source directory. The workspace must have a valid west manifest.
+- Python 3.12 or newer, `west`, and the Python packages in the Zephyr
+  source tree's `scripts\requirements.txt`.
 - CMake 3.20 or newer, Ninja, and a working Device Tree Compiler (`dtc.exe`).
 - The Zephyr SDK, including the `xtensa-espressif_esp32_zephyr-elf` compiler
   and tools. Set `ZEPHYR_SDK_INSTALL_DIR` to the SDK root.
-- The Espressif binary blobs matching the revisions already present in the
-  parent workspace. This project does not require a separate ESP-IDF install.
+- The Espressif binary blobs matching the Zephyr workspace's module revisions.
+  This project does not require a separate ESP-IDF install.
 - GCC, CMake, and Ninja if you also want to build and run the host tests.
 
 Visual Studio Code and the included workspace/tasks are optional; the same
@@ -210,8 +212,9 @@ build can be run from PowerShell as shown below.
 From this folder in PowerShell, create a project-local environment:
 
 ```powershell
+$env:ZEPHYR_BASE = "D:\path\to\zephyr-workspace\zephyr"
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r ..\zephyr\scripts\requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r "$env:ZEPHYR_BASE\scripts\requirements.txt"
 Copy-Item local.conf.example local.conf
 ```
 
@@ -235,20 +238,33 @@ is not secure storage. Kconfig values are compiled into the firmware image, so
 do not distribute `local.conf`, build configuration/cache files, or firmware
 images as if they were secret-free.
 
-Set `ZEPHYR_SDK_INSTALL_DIR` to your SDK directory and add the directory containing
-a working `dtc.exe` to PATH **before launching VS Code**. The installed SDK layout
-used here has `gnu\xtensa-espressif_esp32_zephyr-elf`. Then run the workspace's
-**Zephyr: Build** task (Ctrl+Shift+B), or:
+Set `ZEPHYR_BASE` and `ZEPHYR_SDK_INSTALL_DIR` to the Zephyr source and SDK
+directories, respectively, and add the directory containing a working `dtc.exe`
+to PATH **before launching VS Code**. The installed SDK layout used here has
+`gnu\xtensa-espressif_esp32_zephyr-elf`. Then run the workspace's
+**Zephyr: Build** task (Ctrl+Shift+B), or run the following from the project
+directory. Run this pristine build once when moving the project or changing
+Zephyr workspaces, before using the task, so old CMake paths are not reused:
 
 ```powershell
-$env:ZEPHYR_BASE = (Resolve-Path ..\zephyr).Path
+$project = (Get-Location).Path
+$python = Join-Path $project ".venv\Scripts\python.exe"
 $env:ZEPHYR_TOOLCHAIN_VARIANT = "zephyr"
-$env:PATH = "$PWD\.venv\Scripts;$env:PATH"
-.\.venv\Scripts\python.exe -m west build -p auto -b esp32_devkitc/esp32/procpu -d build . -- -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+$env:PATH = "$project\.venv\Scripts;$env:PATH"
+Push-Location $env:ZEPHYR_BASE
+try {
+    & $python -m west build -p always -b esp32_devkitc/esp32/procpu -d "$project\build" $project -- -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+} finally {
+    Pop-Location
+}
 ```
 
+Running west from the Zephyr source directory makes it discover that workspace's
+manifest even when the application is elsewhere.
 If PATH contains a broken/unrelated `dtc`, add
 `"-DDTC=C:\path\to\working\dtc.exe"` to the CMake arguments after `--`.
+On Windows, use short project and workspace paths if the toolchain encounters
+path-length errors.
 Build outputs include `build\zephyr\zephyr.elf` and `build\zephyr\zephyr.bin`.
 The configured west runner handles the ESP32 image and flash address. IntelliSense consumes
 `build\compile_commands.json`; build once to generate it.
@@ -258,7 +274,14 @@ flash and must only be run after connecting/verifying the intended board.
 Equivalent command:
 
 ```powershell
-.\.venv\Scripts\python.exe -m west flash -d build --esp-device COM3
+$project = (Get-Location).Path
+$python = Join-Path $project ".venv\Scripts\python.exe"
+Push-Location $env:ZEPHYR_BASE
+try {
+    & $python -m west flash -d "$project\build" --esp-device COM3
+} finally {
+    Pop-Location
+}
 ```
 
 Use the module's USB port or a **3.3 V logic-level** UART adapter. If needed,
@@ -269,7 +292,11 @@ power requirements from the actual module, not the AC/DC cousin reference.
 ## Tests and style
 
 **Tests: Run** builds/runs host C tests using GCC and the actual Zephyr JSON
-source (no parser mocks). It requires GCC, CMake and Ninja in PATH:
+source (no parser mocks). It requires `ZEPHYR_BASE` and GCC, CMake and Ninja in
+PATH. Set `ZEPHYR_BASE` before launching VS Code, or pass
+`-DZEPHYR_BASE="D:\path\to\zephyr-workspace\zephyr"` when configuring CMake.
+When changing Zephyr trees, reconfigure with the new cache entry or use a fresh
+test build directory:
 
 ```powershell
 cmake -S tests -B build-tests -G Ninja -DCMAKE_C_COMPILER=gcc
@@ -282,7 +309,7 @@ temperature precedence, malformed input and atomic rejection, plus all
 76,708 valid brightness/temperature pairs and PWM endpoints.
 They do not replace oscilloscope/load testing or on-board Wi-Fi/broker testing.
 
-Source follows the intent of [the coding standard](../References/Firmware_Coding_Standard.md):
+Source follows these coding conventions:
 four-space Allman formatting, component-prefixed APIs/macros, descriptive camelCase
 variables with same-line comments, `_t` typedefs, named operational constants,
 and functional comments rather than line-by-line narration. Zephyr's required

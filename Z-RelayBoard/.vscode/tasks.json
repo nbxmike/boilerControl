@@ -1,0 +1,60 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Zephyr: Build",
+            "type": "process",
+            "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+            "args": [
+                "-m", "west", "build", "-p", "auto",
+                "-b", "esp32_devkitc/esp32/procpu", "-d", "build", ".",
+                "--", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+                "-DZEPHYR_SDK_INSTALL_DIR=D:\\Tools\\zephyr-sdk-1.0.1",
+                "-DPython3_EXECUTABLE=${workspaceFolder}\\.venv\\Scripts\\python.exe",
+                "-DDTC=${input:dtcPath}"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": {
+                    "WEST_PYTHON": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+                    "ZEPHYR_BASE": "${workspaceFolder}\\zephyr",
+                    "ZEPHYR_TOOLCHAIN_VARIANT": "zephyr",
+                    "ZEPHYR_SDK_INSTALL_DIR": "D:\\Tools\\zephyr-sdk-1.0.1",
+                    "PATH": "${workspaceFolder}\\.venv\\Scripts;${env:PATH}"
+                }
+            },
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "Zephyr: Flash",
+            "type": "process",
+            "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+            "args": ["-m", "west", "flash", "-d", "build", "--esp-device", "${input:serialPort}"],
+            "dependsOn": "Zephyr: Build",
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": {
+                    "WEST_PYTHON": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+                    "ZEPHYR_BASE": "${workspaceFolder}\\zephyr",
+                    "ZEPHYR_TOOLCHAIN_VARIANT": "zephyr",
+                    "ZEPHYR_SDK_INSTALL_DIR": "D:\\Tools\\zephyr-sdk-1.0.1",
+                    "PATH": "${workspaceFolder}\\.venv\\Scripts;${env:PATH}"
+                }
+            },
+            "problemMatcher": []
+        }
+    ],
+    "inputs": [
+        {
+            "id": "dtcPath",
+            "type": "promptString",
+            "description": "Path to a working dtc executable (test with dtc --version)"
+        },
+        {
+            "id": "serialPort",
+            "type": "promptString",
+            "description": "ESP32 serial port (verify in Device Manager)"
+        }
+    ]
+}

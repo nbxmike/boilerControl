@@ -1,0 +1,38 @@
+{
+    "folders": [
+        {
+            "name": "Z-RelayBoard",
+            "path": "."
+        }
+    ],
+    "settings": {
+        "C_Cpp.default.compileCommands": "${workspaceFolder}\\build\\compile_commands.json",
+        "python.defaultInterpreterPath": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+        "cmake.configureEnvironment": {
+            "WEST_PYTHON": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+            "ZEPHYR_BASE": "${workspaceFolder}\\zephyr",
+            "ZEPHYR_TOOLCHAIN_VARIANT": "zephyr",
+            "ZEPHYR_SDK_INSTALL_DIR": "D:\\Tools\\zephyr-sdk-1.0.1",
+            "PATH": "${workspaceFolder}\\.venv\\Scripts;${env:PATH}"
+        },
+        "cmake.configureSettings": {
+            "Python3_EXECUTABLE": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+            "ZEPHYR_SDK_INSTALL_DIR": "D:\\Tools\\zephyr-sdk-1.0.1",
+            "DTC": "${env:LOCALAPPDATA}\\Microsoft\\WinGet\\Packages\\oss-winget.dtc_Microsoft.Winget.Source_8wekyb3d8bbwe\\usr\\bin\\dtc.exe"
+        },
+        "files.exclude": {
+            "**/.venv": true
+        },
+        "search.exclude": {
+            "**/build": true,
+            "**/.venv": true
+        }
+    },
+    "extensions": {
+        "recommendations": [
+            "ms-vscode.cpptools",
+            "ms-vscode.cmake-tools",
+            "trond-snekvik.devicetree"
+        ]
+    }
+}

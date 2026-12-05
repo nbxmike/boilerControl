@@ -133,30 +133,43 @@ retried after five seconds. The 5x7 font permits a full IPv4 address.
 
 ## Configure, build and flash
 
-The included `west.yml` pins Zephyr v4.5.0 and required modules for an
-independent west workspace. For a new checkout at `Z-2WireCCTLights`, run
-`west init -l Z-2WireCCTLights` in its parent, then `west update`; install
-Zephyr Python requirements and Espressif binary blobs as documented by
-Zephyr. An existing compatible west workspace can instead be used unchanged;
-do not reinitialize or change its manifest.
-
 Install Python 3.12+, west, CMake, Ninja, a working `dtc`, Zephyr SDK 1.0.1
 with `gnu\xtensa-espressif_esp32_zephyr-elf`, and required Espressif blobs.
-The supplied workspace tasks and terminal default to the existing shared
-`D:\SideQuests\MQTTs\ESP32\Z-Valve\.venv\Scripts\python.exe` and its Scripts
-directory; this is build tooling only, not a firmware source dependency.
-The terminal and CMake settings use the same interpreter for `WEST_PYTHON`.
-This project does not create, copy or modify that environment.
+The included `west.yml` pins Zephyr v4.5.0 and the required modules. From
+the project directory, create its own Python environment and, for a new
+checkout outside an existing west workspace, initialize the workspace:
 
-On another machine, use a Python environment containing west and Zephyr's
-Python requirements. To use your own, update the interpreter and Scripts
-paths in `.vscode\tasks.json`, `.vscode\settings.json` and
-`Z-2WireCCTLights.code-workspace`, including `WEST_PYTHON`, or invoke west
-explicitly as below with `$python` and `$env:PATH` set to your environment.
-After changing interpreters, use a pristine build (`west build -p always`)
-to replace any cached CMake Python settings.
-If creating an app-local environment is desired, set it up separately using
-`python -m venv .venv` and install `..\zephyr\scripts\requirements.txt`.
+```powershell
+python -m venv .venv
+$python = (Resolve-Path .venv\Scripts\python.exe).Path
+& $python -m pip install west
+& $python -m west init -l .
+& $python -m west update
+& $python -m pip install -r ..\zephyr\scripts\requirements-base.txt -r ..\modules\hal\espressif\zephyr\requirements.txt
+& $python -m west blobs fetch hal_espressif
+```
+
+`west update` and the blob fetch require network access. Follow Zephyr's
+instructions for the Espressif blobs and their licenses. An existing
+compatible west workspace can instead be used unchanged: skip `west init`
+and `west update`, and install the requirements from its Zephyr and
+Espressif module directories. It must have Zephyr v4.5.0 and the modules
+and blobs required by this application.
+
+The supplied Windows VS Code tasks use `.venv\Scripts\python.exe`; they and
+the terminal and CMake settings put its Scripts directory first in `PATH`
+and set `WEST_PYTHON` to the same interpreter. They use the existing west
+workspace and inherit SDK and other tool settings from the environment.
+Make sure CMake, Ninja and a working `dtc` are on `PATH`, and set
+`ZEPHYR_SDK_INSTALL_DIR` if the SDK is not automatically detected. Restart
+VS Code after changing environment variables. After changing interpreters,
+use a pristine build (`west build -p always`) to replace cached CMake Python
+settings.
+
+On Windows, a short workspace path helps avoid toolchain path-length limits.
+After moving the project, recreate `.venv` and use a pristine build; west
+workspace configuration and other projects with absolute paths may also
+need updating.
 
 Copy the placeholder template only when configuring the device:
 
@@ -173,12 +186,11 @@ The ignored local config and resulting firmware/build files contain secrets;
 do not distribute them.
 
 ```powershell
-$env:ZEPHYR_BASE = (Resolve-Path ..\zephyr).Path
 $env:ZEPHYR_TOOLCHAIN_VARIANT = "zephyr"
 $env:ZEPHYR_SDK_INSTALL_DIR = "D:\Tools\zephyr-sdk-1.0.1"
-$python = "D:\SideQuests\MQTTs\ESP32\Z-Valve\.venv\Scripts\python.exe"
+$python = (Resolve-Path .venv\Scripts\python.exe).Path
 $env:WEST_PYTHON = $python
-$env:PATH = "$(Split-Path $python);$env:LOCALAPPDATA\Microsoft\WinGet\Packages\oss-winget.dtc_Microsoft.Winget.Source_8wekyb3d8bbwe\usr\bin;$env:PATH"
+$env:PATH = "$(Split-Path $python);$env:PATH"
 & $python -m west build -p auto -b esp32_devkitc/esp32/procpu -d build . -- -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 ```
 
@@ -206,8 +218,12 @@ ctest --test-dir build-tests --output-on-failure
 Tests compile the portable control code with the actual Zephyr JSON parser
 and exercise commands, atomic validation and all brightness/temperature
 pairs, including the 1% non-overlapping PWM duty quantization. They require a
-host GCC, CMake, Ninja and sibling Zephyr checkout;
-they do not test physical hardware, Wi-Fi, MQTT, or OLED operation.
+host GCC, CMake, Ninja and Zephyr source. The default source location is
+`..\zephyr`; for another location set the `ZEPHYR_BASE` environment variable
+before configuring, or pass `-DZEPHYR_BASE=C:\path\to\zephyr` to CMake.
+When changing the location in an existing test build, pass the CMake option
+to update its cached value. The tests do not test physical hardware, Wi-Fi,
+MQTT, or OLED operation.
 `src\main.c` owns network/MQTT/SNTP and state; `strip_control.c` parses and
 mixes; `strip_hardware.c` applies PWM; `status_display.c` renders the OLED.
 `app.overlay`, `prj.conf` and `Kconfig` define board and configuration.

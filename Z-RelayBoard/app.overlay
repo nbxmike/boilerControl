@@ -1,0 +1,28 @@
+/ {
+	chosen {
+		zephyr,display = &sh1106;
+	};
+
+	zephyr,user {
+		shift-data-gpios = <&gpio0 13 GPIO_ACTIVE_HIGH>;
+		shift-clock-gpios = <&gpio0 27 GPIO_ACTIVE_HIGH>;
+		shift-latch-gpios = <&gpio0 14 GPIO_ACTIVE_HIGH>;
+		shift-enable-gpios = <&gpio0 4 GPIO_ACTIVE_LOW>;
+	};
+};
+
+&i2c0 {
+	sh1106: sh1106@3c {
+		compatible = "sinowealth,sh1106";
+		reg = <0x3c>;
+		width = <128>;
+		height = <64>;
+		segment-offset = <2>;
+		page-offset = <0>;
+		display-offset = <0>;
+		multiplex-ratio = <63>;
+		segment-remap;
+		com-invdir;
+		prechargep = <0x22>;
+	};
+};

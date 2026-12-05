@@ -4,16 +4,14 @@
         {
             "label": "Zephyr: Build",
             "type": "process",
-            "command": "D:\\SideQuests\\MQTTs\\ESP32\\Z-Valve\\.venv\\Scripts\\python.exe",
+            "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
             "args": ["-m", "west", "build", "-p", "auto", "-b", "esp32_devkitc/esp32/procpu", "-d", "build", ".", "--", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"],
             "options": {
                 "cwd": "${workspaceFolder}",
                 "env": {
-                    "ZEPHYR_BASE": "${workspaceFolder}\\..\\zephyr",
                     "ZEPHYR_TOOLCHAIN_VARIANT": "zephyr",
-                    "ZEPHYR_SDK_INSTALL_DIR": "D:\\Tools\\zephyr-sdk-1.0.1",
-                    "WEST_PYTHON": "D:\\SideQuests\\MQTTs\\ESP32\\Z-Valve\\.venv\\Scripts\\python.exe",
-                    "PATH": "D:\\SideQuests\\MQTTs\\ESP32\\Z-Valve\\.venv\\Scripts;${env:LOCALAPPDATA}\\Microsoft\\WinGet\\Packages\\oss-winget.dtc_Microsoft.Winget.Source_8wekyb3d8bbwe\\usr\\bin;${env:PATH}"
+                    "WEST_PYTHON": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+                    "PATH": "${workspaceFolder}\\.venv\\Scripts;${env:PATH}"
                 }
             },
             "group": {"kind": "build", "isDefault": true},
@@ -22,16 +20,14 @@
         {
             "label": "Zephyr: Flash",
             "type": "process",
-            "command": "D:\\SideQuests\\MQTTs\\ESP32\\Z-Valve\\.venv\\Scripts\\python.exe",
+            "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
             "args": ["-m", "west", "flash", "-d", "build", "--esp-device", "${input:serialPort}"],
             "dependsOn": "Zephyr: Build",
             "options": {
                 "cwd": "${workspaceFolder}",
                 "env": {
-                    "ZEPHYR_BASE": "${workspaceFolder}\\..\\zephyr",
-                    "ZEPHYR_SDK_INSTALL_DIR": "D:\\Tools\\zephyr-sdk-1.0.1",
-                    "WEST_PYTHON": "D:\\SideQuests\\MQTTs\\ESP32\\Z-Valve\\.venv\\Scripts\\python.exe",
-                    "PATH": "D:\\SideQuests\\MQTTs\\ESP32\\Z-Valve\\.venv\\Scripts;${env:PATH}"
+                    "WEST_PYTHON": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+                    "PATH": "${workspaceFolder}\\.venv\\Scripts;${env:PATH}"
                 }
             },
             "problemMatcher": []

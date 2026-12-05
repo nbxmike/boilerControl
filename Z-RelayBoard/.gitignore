@@ -1,6 +1,14 @@
 /include/config_secrets.h
+/local.conf
 
 # Machine-specific VS Code and PlatformIO-generated configuration
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/settings.json
+
+# Project-local west workspace and generated artifacts
+/.west/
+/zephyr/
+/modules/
+/build*/
+/.venv/

@@ -1,0 +1,36 @@
+mainmenu "Thermostat router"
+
+source "Kconfig.zephyr"
+
+menu "Thermostat router network configuration"
+
+config ROUTER_WIFI_SSID
+	string "Wi-Fi SSID"
+	default ""
+
+config ROUTER_WIFI_PASSWORD
+	string "Wi-Fi WPA2 password (empty for an open network)"
+	default ""
+
+config ROUTER_MQTT_HOST
+	string "MQTT broker hostname or IPv4 address"
+	default ""
+
+config ROUTER_MQTT_PORT
+	int "MQTT broker TCP port"
+	range 1 65535
+	default 1883
+
+config ROUTER_MQTT_AUTH_ENABLED
+	bool "Use MQTT username and password"
+	default y
+
+config ROUTER_MQTT_USERNAME
+	string "MQTT username"
+	default ""
+
+config ROUTER_MQTT_PASSWORD
+	string "MQTT password"
+	default ""
+
+endmenu
