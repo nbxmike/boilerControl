@@ -27,6 +27,13 @@ BUILD_ASSERT((STRIP_UNUSED_3_GPIO != STRIP_UNUSED_4_GPIO) && (STRIP_WARM_GPIO !=
 BUILD_ASSERT((STRIP_WARM_CHANNEL < STRIP_LEDC_LOW_SPEED_CHANNELS) &&
                  (STRIP_COOL_CHANNEL < STRIP_LEDC_LOW_SPEED_CHANNELS) && (STRIP_WARM_CHANNEL != STRIP_COOL_CHANNEL),
              "Use distinct low-speed LEDC channels");
+BUILD_ASSERT((STRIP_STATUS_LED_CHANNEL < STRIP_LEDC_LOW_SPEED_CHANNELS) &&
+                 (STRIP_STATUS_LED_CHANNEL != STRIP_WARM_CHANNEL) &&
+                 (STRIP_STATUS_LED_CHANNEL != STRIP_COOL_CHANNEL),
+             "Status LED needs a distinct low-speed LEDC channel");
+BUILD_ASSERT((STRIP_STATUS_LED_GPIO != STRIP_WARM_GPIO) && (STRIP_STATUS_LED_GPIO != STRIP_COOL_GPIO) &&
+                 (STRIP_STATUS_LED_GPIO != STRIP_UNUSED_3_GPIO) && (STRIP_STATUS_LED_GPIO != STRIP_UNUSED_4_GPIO),
+             "Status LED must not share a MOSFET GPIO");
 
 /* Try both off operations even when one fails; never leave the second channel unattempted. */
 static int outputsOff(void)

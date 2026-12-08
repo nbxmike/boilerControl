@@ -47,9 +47,12 @@ valve's opening direction without changing MQTT or limit semantics.
 
 SH1106 128x64 OLED: address `0x3c`, **SDA GPIO21, SCL GPIO22**, with 3.3 V
 power and pull-ups to 3.3 V. It displays the IPv4 address (or `Down`), MQTT
-readiness and four valve states. It refreshes on changes and every minute;
-each refresh advances the vertical start line by one pixel, wrapping after
-32 pixels. Display initialization failure is logged and disables only the
+readiness and four valve states in a 5x7 font with one-pixel character spacing.
+It refreshes on changes and every minute; each successful refresh advances
+all rows one character (six pixels) to the right, wrapping to the left before
+the longest row would be clipped, as in Z-MOSFETBoard. No controller start-line
+commands or Zephyr framebuffer changes are needed.
+Display initialization failure is logged and disables only the
 display thread, not valve supervision or networking.
 
 SPI2/SPI3 and Bluetooth are disabled. The former future-SPI reservation is

@@ -1,9 +1,9 @@
 #include "strip_control.h"
 #include "strip_hardware.h"
 #include "status_display.h"
+#include "status_led.h"
 
 #include <zephyr/kernel.h>
-#include <zephyr/drivers/gpio.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/net/net_if.h>
 #include <zephyr/net/dhcpv4.h>
@@ -27,8 +27,6 @@ LOG_MODULE_REGISTER(cct_led_strip, LOG_LEVEL_INF);
 #define STRIP_TIME_STACK_SIZE 4096 /* Independent SNTP worker stack bytes. */
 #define STRIP_TIME_THREAD_PRIORITY 8 /* Lower priority than command processing. */
 #define STRIP_SUBSCRIPTION_ID 1 /* Packet identifier for the command subscription request. */
-#define STRIP_STATUS_LED_NO_IP_TOGGLE_MS 250 /* Half-cycle interval for 2 Hz status flashing. */
-#define STRIP_STATUS_LED_HAS_IP_TOGGLE_MS 500 /* Half-cycle interval for 1 Hz status flashing. */
 #define STRIP_STRINGIFY_INNER(value) #value /* Expand a numeric configuration into protocol text. */
 #define STRIP_STRINGIFY(value) STRIP_STRINGIFY_INNER(value) /* Expand the macro before stringifying. */
 
@@ -49,10 +47,6 @@ static const size_t isoTimeBytes = 20; /**< Expected length of YYYY-MM-DDTHH:MM:
 static struct net_if *wifiInterface; /**< ESP32 station interface, assigned before installing callbacks. */
 static struct net_mgmt_event_callback wifiCallback; /**< Wi-Fi link-event callback registration. */
 static atomic_t wifiConnected; /**< Link association status shared with callback and time worker. */
-static const struct gpio_dt_spec statusLed = GPIO_DT_SPEC_GET(DT_NODELABEL(status_led), gpios); /**< Onboard D4. */
-static bool statusLedOn; /**< Current active-high status LED output. */
-static bool statusLedHasIp; /**< Last IP state used to select the blink rate. */
-static int64_t nextStatusLedToggleMs; /**< Monotonic deadline for the next LED transition. */
 static struct mqtt_client mqttClient; /**< MQTT session owned exclusively by the main thread. */
 static struct sockaddr_in brokerAddress; /**< Resolved IPv4 address and TCP port. */
 static uint8_t mqttRx[STRIP_MQTT_BUFFER_SIZE]; /**< MQTT packet receive storage. */
@@ -159,49 +153,6 @@ static void updateStatusDisplay(void)
         LOG_ERR("OLED status update failed: %d; disabling the display", result);
         statusDisplayReady = false;
     }
-}
-
-static int statusLedInit(void)
-{
-    int result = 0; /**< GPIO initialization status. */
-
-    if (!gpio_is_ready_dt(&statusLed))
-    {
-        LOG_ERR("Onboard status LED GPIO is not ready");
-        return -ENODEV;
-    }
-    result = gpio_pin_configure_dt(&statusLed, GPIO_OUTPUT_INACTIVE);
-    if (result < 0)
-    {
-        LOG_ERR("Onboard status LED initialization failed: %d", result);
-    }
-    return result;
-}
-
-static int statusLedUpdate(int64_t nowMs)
-{
-    const bool hasIp = networkReady(); /**< True only after a preferred, non-unspecified IPv4 address exists. */
-    const int toggleMs = hasIp ? STRIP_STATUS_LED_HAS_IP_TOGGLE_MS : STRIP_STATUS_LED_NO_IP_TOGGLE_MS;
-    int result = 0; /**< GPIO update status. */
-
-    if (hasIp != statusLedHasIp)
-    {
-        statusLedHasIp = hasIp;
-        nextStatusLedToggleMs = 0;
-    }
-    if (nowMs < nextStatusLedToggleMs)
-    {
-        return 0;
-    }
-    result = gpio_pin_set_dt(&statusLed, !statusLedOn);
-    if (result < 0)
-    {
-        LOG_ERR("Onboard status LED update failed: %d", result);
-        return result;
-    }
-    statusLedOn = !statusLedOn;
-    nextStatusLedToggleMs = nowMs + toggleMs;
-    return 0;
 }
 
 /* Association is not IP readiness: start DHCP only after success and discard stale leases on link loss. */
@@ -826,7 +777,7 @@ int main(void)
         LOG_ERR("Cannot initialize safe MOSFET outputs: %d", result);
         return result;
     }
-    result = statusLedInit();
+    result = Strip_statusLedInit();
     if (result < 0)
     {
         return result;
@@ -858,7 +809,7 @@ int main(void)
     {
         const int64_t nowMs = k_uptime_get(); /**< Current reconnect time base. */
         updateStatusDisplay();
-        result = statusLedUpdate(nowMs);
+        result = Strip_statusLedUpdate(nowMs, networkReady());
         if (result < 0)
         {
             return result;

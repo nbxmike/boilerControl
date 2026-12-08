@@ -26,8 +26,14 @@ GPIO38 is also connected to the DevKitC RGB LED.
 
 SH1106 128x64 OLED: I2C address `0x3c`, SDA GPIO1, SCL GPIO2, 3.3 V
 power/pull-ups. It shows IP, MQTT readiness, and four valve states, with a
-one-pixel vertical refresh offset wrapping after 32 pixels. Display failure
-is logged and does not stop valve supervision.
+one-character (6-pixel) shift to the right after each successful update,
+wrapping to the left before the longest row would clip. Rows stay at fixed
+vertical positions; no SH1106 start-line commands are used. The display uses
+Z-MOSFETBoard's 5x7 font with 1-pixel character spacing, extended for valve labels.
+A maximum-length IPv4 address occupies 89 pixels, allowing offsets
+0, 6, 12, 18, 24, 30, and 36 pixels before wrapping to zero.
+Refresh remains on state changes and once a minute. Display failure is logged
+and does not stop valve supervision.
 
 SPI2 pins are reserved for a future 10BASE-T1S interface using the
 OPEN Alliance TC6 SPI-to-host interface: GPIO12 for SCLK, GPIO13 for MISO,

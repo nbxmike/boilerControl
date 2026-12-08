@@ -52,7 +52,7 @@ load or power the strip until these are established.
 Default PWM is active high at 1 kHz. Change `STRIP_PWM_PERIOD_NS` for frequency,
 `STRIP_PWM_FLAGS` for active-low gates, and `STRIP_UNUSED_FLAGS` for inactive
 polarity on unused outputs. Low-speed LEDC channel macros must remain distinct
-and within 0..7. Warm and cool share a timer and period.
+and within 0..7. Warm, cool, and the status LED share a timer and period.
 
 All outputs are initialized inactive before networking. A power-off command
 retains brightness/temperature but sets both duties to zero. Linear mired
@@ -62,7 +62,9 @@ This is electrical blending, not calibrated photometric/black-body CCT.
 Use external gate pulldowns or appropriate board circuitry to keep the load
 off before firmware initialization, during reset, and during flashing.
 The onboard LED flashes at 2 Hz until a valid IPv4 address is available, then
-at 1 Hz; losing the address returns it to the faster rate.
+at 1 Hz; losing the address returns it to the faster rate. Its on brightness
+uses 1% PWM duty; adjust `STRIP_STATUS_LED_DUTY_PERCENT` or
+`STRIP_STATUS_LED_PWM_FLAGS` in [board_pins.h](include/board_pins.h) if needed.
 
 ### ESP32 resources used
 
@@ -71,16 +73,16 @@ at 1 Hz; losing the address returns it to the faster rate.
 | MOSFET 1 / warm channel | GPIO16, LEDC channel 0 | Active-high 1 kHz PWM |
 | MOSFET 2 / cool channel | GPIO17, LEDC channel 1 | Active-high 1 kHz PWM |
 | MOSFET 3 and 4 (X4 boards) | GPIO25 and GPIO26 | Configured inactive; not used by this application |
-| Onboard D4 LED | GPIO23 | Network status blink |
+| Onboard D4 LED | GPIO23, LEDC channel 2 | Network status blink at 1% on duty |
 | OLED bus | I2C0, SDA GPIO21, SCL GPIO22 | SH1106 128x64 display |
 | Wi-Fi | ESP32 2.4 GHz station | Association and DHCPv4 |
 | MQTT transport | IPv4 TCP socket | Broker connection, subscriptions, publications, keepalive |
 | SNTP | Configured server name | UTC timestamps in published state |
 | UART0 / boot | GPIO1 TX, GPIO3 RX, GPIO0 boot strap | Serial programming and diagnostics, depending on board wiring |
 
-The firmware uses one LEDC timer and two distinct low-speed LEDC channels for
-the MOSFET outputs. The SH1106 framebuffer occupies 1024 bytes of RAM. GPIO21
-and GPIO22 are not used by the MOSFET or status-LED assignments.
+The firmware uses one LEDC timer and three distinct low-speed LEDC channels for
+the MOSFET outputs and status LED. The SH1106 framebuffer occupies 1024 bytes
+of RAM. GPIO21 and GPIO22 are not used by the MOSFET or status-LED assignments.
 The configured main stack, SNTP worker stack, system workqueue stack, and heap
 pool are 8 KiB, 4 KiB, 4 KiB, and 64 KiB respectively; network packet buffers
 are statically sized in [prj.conf](prj.conf).
@@ -109,8 +111,9 @@ The four display rows show the IPv4 address (or `down` until a preferred IPv4
 address is assigned), MQTT status, power and brightness, and mired temperature.
 MQTT is shown as Up only after the broker connection and command subscriptions
 and initial application setup are ready. The display is redrawn on state changes
-and at least once per minute; each redraw shifts the text down one pixel,
-wrapping its offset to reduce burn-in. The OLED is optional at runtime: if it
+and at least once every 15 seconds; each redraw shifts the text right by one
+character, returning to the left before the longest line would be clipped.
+The OLED is optional at runtime: if it
 does not initialize or stops responding, the firmware logs the problem and
 continues without further display updates.
 
@@ -306,7 +309,8 @@ ctest --test-dir build-tests --output-on-failure
 
 Tests cover scalar/JSON topic behavior, clamping, ON/OFF semantics, nested
 temperature precedence, malformed input and atomic rejection, plus all
-76,708 valid brightness/temperature pairs and PWM endpoints.
+76,708 valid brightness/temperature pairs, PWM endpoints, and status LED
+PWM duty and blink timing.
 They do not replace oscilloscope/load testing or on-board Wi-Fi/broker testing.
 
 Source follows these coding conventions:

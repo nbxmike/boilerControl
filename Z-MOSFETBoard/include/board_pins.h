@@ -12,9 +12,12 @@
 #define STRIP_STATUS_LED_GPIO 23 /**< Onboard D4 status LED for this board revision. */
 #define STRIP_WARM_CHANNEL 0 /**< LEDC channel driving the warm-white gate. */
 #define STRIP_COOL_CHANNEL 1 /**< LEDC channel driving the cool-white gate. */
-#define STRIP_PWM_TIMER 0 /**< Shared LEDC timer for both white channels. */
+#define STRIP_STATUS_LED_CHANNEL 2 /**< LEDC channel driving the onboard status LED. */
+#define STRIP_PWM_TIMER 0 /**< Shared LEDC timer for the white channels and status LED. */
 #define STRIP_PWM_PERIOD_NS 1000000 /**< One millisecond period gives 1 kHz PWM. */
 #define STRIP_PWM_FLAGS PWM_POLARITY_NORMAL /**< Active-high gates; change for inverted hardware. */
+#define STRIP_STATUS_LED_PWM_FLAGS PWM_POLARITY_NORMAL /**< Active-high status LED. */
+#define STRIP_STATUS_LED_DUTY_PERCENT 1 /**< Status LED brightness while on. */
 #define STRIP_UNUSED_FLAGS GPIO_ACTIVE_HIGH /**< Inactive logical zero drives unused gates low. */
 
 #endif

@@ -13,8 +13,7 @@
 #define STRIP_DISPLAY_FONT_HEIGHT 7
 #define STRIP_DISPLAY_LINE_COUNT 4
 #define STRIP_DISPLAY_LINE_SPACING 16
-#define STRIP_DISPLAY_PIXEL_DRIFT 8
-#define STRIP_DISPLAY_REFRESH_MS 60000
+#define STRIP_DISPLAY_REFRESH_MS 15000
 #define STRIP_DISPLAY_WIDTH 128
 #define STRIP_DISPLAY_CHARACTER_ADVANCE (STRIP_DISPLAY_FONT_WIDTH + 1)
 
@@ -59,7 +58,7 @@ FONT_ENTRY_DEFINE(stripStatusFont, STRIP_DISPLAY_FONT_WIDTH, STRIP_DISPLAY_FONT_
 static const struct device *const statusDisplay = DEVICE_DT_GET(DT_CHOSEN(zephyr_display));
 static Strip_display_state_t previousState;
 static int64_t previousUpdateMs;
-static uint8_t verticalOffset;
+static uint16_t horizontalOffset;
 static bool framebufferReady;
 static bool hasPreviousState;
 
@@ -68,17 +67,6 @@ static bool stateChanged(const Strip_display_state_t *state)
     return !hasPreviousState || (strcmp(state->ipAddress, previousState.ipAddress) != 0) ||
            (state->mqttUp != previousState.mqttUp) || (state->power != previousState.power) ||
            (state->brightness != previousState.brightness) || (state->mireds != previousState.mireds);
-}
-
-static int drawLine(const char *text, int16_t y)
-{
-    const size_t length = strlen(text);
-
-    if ((length * STRIP_DISPLAY_CHARACTER_ADVANCE) > STRIP_DISPLAY_WIDTH)
-    {
-        return -ENOSPC;
-    }
-    return cfb_draw_text(statusDisplay, text, 0, y);
 }
 
 int Strip_statusDisplayInit(void)
@@ -135,6 +123,8 @@ int Strip_statusDisplayUpdate(const Strip_display_state_t *state)
     char mqttLine[16];
     char applicationLine[24];
     char temperatureLine[16];
+    const char *lines[STRIP_DISPLAY_LINE_COUNT];
+    size_t maxWidth = 0;
     const int64_t nowMs = k_uptime_get();
     int result = 0;
 
@@ -155,34 +145,45 @@ int Strip_statusDisplayUpdate(const Strip_display_state_t *state)
     {
         return -ENOSPC;
     }
-    result = snprintf(applicationLine, sizeof(applicationLine), "%s Brt:%03u", state->power ? "ON" : "OFF",
+    result = snprintf(applicationLine, sizeof(applicationLine), "%s Brt:%u", state->power ? "ON" : "OFF",
                       (unsigned int)state->brightness);
     if ((result < 0) || ((size_t)result >= sizeof(applicationLine)))
     {
         return -ENOSPC;
     }
-    result = snprintf(temperatureLine, sizeof(temperatureLine), "Mir:%04u", (unsigned int)state->mireds);
+    result = snprintf(temperatureLine, sizeof(temperatureLine), "Mir:%u", (unsigned int)state->mireds);
     if ((result < 0) || ((size_t)result >= sizeof(temperatureLine)))
     {
         return -ENOSPC;
     }
 
+    lines[0] = state->ipAddress;
+    lines[1] = mqttLine;
+    lines[2] = applicationLine;
+    lines[3] = temperatureLine;
+    for (size_t i = 0; i < STRIP_DISPLAY_LINE_COUNT; i++)
+    {
+        const size_t length = strlen(lines[i]);
+        const size_t width = length == 0 ? 0 : (length * STRIP_DISPLAY_CHARACTER_ADVANCE) - 1;
+
+        if (width > maxWidth)
+        {
+            maxWidth = width;
+        }
+    }
+    if (maxWidth > STRIP_DISPLAY_WIDTH)
+    {
+        return -ENOSPC;
+    }
+    if (horizontalOffset > (STRIP_DISPLAY_WIDTH - maxWidth))
+    {
+        horizontalOffset = 0;
+    }
+
     result = cfb_framebuffer_clear(statusDisplay, false);
-    if (result == 0)
+    for (size_t i = 0; (i < STRIP_DISPLAY_LINE_COUNT) && (result == 0); i++)
     {
-        result = drawLine(state->ipAddress, verticalOffset);
-    }
-    if (result == 0)
-    {
-        result = drawLine(mqttLine, STRIP_DISPLAY_LINE_SPACING + verticalOffset);
-    }
-    if (result == 0)
-    {
-        result = drawLine(applicationLine, (2 * STRIP_DISPLAY_LINE_SPACING) + verticalOffset);
-    }
-    if (result == 0)
-    {
-        result = drawLine(temperatureLine, (3 * STRIP_DISPLAY_LINE_SPACING) + verticalOffset);
+        result = cfb_draw_text(statusDisplay, lines[i], horizontalOffset, i * STRIP_DISPLAY_LINE_SPACING);
     }
     if (result == 0)
     {
@@ -195,6 +196,6 @@ int Strip_statusDisplayUpdate(const Strip_display_state_t *state)
     previousState = *state;
     previousUpdateMs = nowMs;
     hasPreviousState = true;
-    verticalOffset = (verticalOffset + 1U) % STRIP_DISPLAY_PIXEL_DRIFT;
+    horizontalOffset += STRIP_DISPLAY_CHARACTER_ADVANCE;
     return 0;
 }

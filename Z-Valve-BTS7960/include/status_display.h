@@ -1,15 +1,20 @@
 #pragma once
 
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "valve_control.h"
+#include "status_font.h"
 
 namespace status_display {
 
 constexpr unsigned kLineCount = 4;
 constexpr unsigned kLineBufferSize = 20;
+constexpr unsigned kDisplayWidth = 128;
+constexpr int8_t kKerning = 1;
+constexpr unsigned kCharacterAdvance = kFontWidth + kKerning;
 
 /*
  * Map a valve state to the short label used on the display.
@@ -51,7 +56,26 @@ inline void formatLines(bool wifiUp, bool mqttUp, const uint8_t ipv4[4],
 }
 
 /*
- * Initialize the SH1106 and refresh it when network or motor state changes and once a minute.
+ * Keep all rows visible, wrapping a proposed horizontal shift back to the left.
+ * Args: lines - formatted rows; proposedOffset - next character-aligned position.
+ * Returns: Horizontal pixel offset, or -ENOSPC if a row cannot fit even at the left.
+ */
+inline int fitHorizontalOffset(const char (&lines)[kLineCount][kLineBufferSize],
+                               unsigned proposedOffset) {
+    size_t maxWidth = 0;
+    for (const auto &line : lines) {
+        const size_t length = strlen(line);
+        const size_t width = length == 0 ? 0 :
+            (length - 1) * kCharacterAdvance + kFontWidth;
+        if (width > maxWidth) maxWidth = width;
+    }
+    if (maxWidth > kDisplayWidth) return -ENOSPC;
+    return proposedOffset > kDisplayWidth - maxWidth ? 0 :
+        static_cast<int>(proposedOffset);
+}
+
+/*
+ * Refresh on state changes and once a minute, shifting right one character per successful update.
  * Args: p1, p2, p3 - unused Zephyr thread-entry parameters.
  * Returns: None; the display thread runs until initialization fails or the system stops.
  */

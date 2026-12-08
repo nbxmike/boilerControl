@@ -1,4 +1,6 @@
+#include <errno.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "display.h"
 
@@ -29,6 +31,27 @@ void status_display_format(const struct app_network_status *network,
 		 status_mode_name(modes[0]), status_mode_name(modes[1]));
 	snprintf(lines[3], STATUS_DISPLAY_LINE_SIZE, "Z3:%s Z4:%s",
 		 status_mode_name(modes[2]), status_mode_name(modes[3]));
+}
+
+int status_display_fit_horizontal_offset(
+	const char lines[STATUS_DISPLAY_LINES][STATUS_DISPLAY_LINE_SIZE],
+	unsigned int proposed_offset)
+{
+	size_t max_width = 0;
+
+	for (unsigned int row = 0; row < STATUS_DISPLAY_LINES; ++row) {
+		const size_t length = strlen(lines[row]);
+		const size_t width = length == 0 ? 0 :
+			(length - 1) * STATUS_DISPLAY_CHARACTER_ADVANCE + STATUS_DISPLAY_FONT_WIDTH;
+
+		if (width > max_width) {
+			max_width = width;
+		}
+	}
+	if (max_width > STATUS_DISPLAY_WIDTH) {
+		return -ENOSPC;
+	}
+	return proposed_offset > STATUS_DISPLAY_WIDTH - max_width ? 0 : (int)proposed_offset;
 }
 
 void display_frame(enum zone_mode mode, unsigned int digit, int64_t uptime_ms,

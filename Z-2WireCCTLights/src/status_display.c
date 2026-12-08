@@ -2,7 +2,6 @@
 
 #include <zephyr/device.h>
 #include <zephyr/display/cfb.h>
-#include <zephyr/drivers/i2c.h>
 #include <zephyr/kernel.h>
 #include <errno.h>
 #include <stdio.h>
@@ -14,7 +13,6 @@
 #define STRIP_DISPLAY_FONT_HEIGHT 7
 #define STRIP_DISPLAY_LINE_COUNT 4
 #define STRIP_DISPLAY_LINE_SPACING 16
-#define STRIP_DISPLAY_MAX_START_LINE 32
 #define STRIP_DISPLAY_REFRESH_MS 60000
 #define STRIP_DISPLAY_WIDTH 128
 #define STRIP_DISPLAY_CHARACTER_ADVANCE (STRIP_DISPLAY_FONT_WIDTH + 1)
@@ -58,10 +56,9 @@ FONT_ENTRY_DEFINE(stripStatusFont, STRIP_DISPLAY_FONT_WIDTH, STRIP_DISPLAY_FONT_
                   statusFont, STRIP_DISPLAY_FONT_FIRST_CHAR, STRIP_DISPLAY_FONT_LAST_CHAR);
 
 static const struct device *const statusDisplay = DEVICE_DT_GET(DT_CHOSEN(zephyr_display));
-static const struct i2c_dt_spec displayI2c = I2C_DT_SPEC_GET(DT_NODELABEL(sh1106));
 static Strip_display_state_t previousState;
 static int64_t previousUpdateMs;
-static uint8_t verticalOffset;
+static uint16_t horizontalOffset;
 static bool framebufferReady;
 static bool hasPreviousState;
 
@@ -72,26 +69,11 @@ static bool stateChanged(const Strip_display_state_t *state)
            (state->brightness != previousState.brightness) || (state->mireds != previousState.mireds);
 }
 
-static int drawLine(const char *text, int16_t y)
-{
-    const size_t length = strlen(text);
-
-    if ((length * STRIP_DISPLAY_CHARACTER_ADVANCE) > STRIP_DISPLAY_WIDTH)
-    {
-        return -ENOSPC;
-    }
-    return cfb_draw_text(statusDisplay, text, 0, y);
-}
-
 int Strip_statusDisplayInit(void)
 {
     int result = 0;
 
     if (!device_is_ready(statusDisplay))
-    {
-        return -ENODEV;
-    }
-    if (!i2c_is_ready_dt(&displayI2c))
     {
         return -ENODEV;
     }
@@ -141,6 +123,8 @@ int Strip_statusDisplayUpdate(const Strip_display_state_t *state)
     char mqttLine[16];
     char applicationLine[24];
     char temperatureLine[16];
+    const char *lines[STRIP_DISPLAY_LINE_COUNT];
+    size_t maxWidth = 0;
     const int64_t nowMs = k_uptime_get();
     int result = 0;
 
@@ -173,32 +157,37 @@ int Strip_statusDisplayUpdate(const Strip_display_state_t *state)
         return -ENOSPC;
     }
 
+    lines[0] = state->ipAddress;
+    lines[1] = mqttLine;
+    lines[2] = applicationLine;
+    lines[3] = temperatureLine;
+    for (size_t i = 0; i < STRIP_DISPLAY_LINE_COUNT; i++)
+    {
+        const size_t length = strlen(lines[i]);
+        const size_t width = length == 0 ? 0 : (length * STRIP_DISPLAY_CHARACTER_ADVANCE) - 1;
+
+        if (width > maxWidth)
+        {
+            maxWidth = width;
+        }
+    }
+    if (maxWidth > STRIP_DISPLAY_WIDTH)
+    {
+        return -ENOSPC;
+    }
+    if (horizontalOffset > (STRIP_DISPLAY_WIDTH - maxWidth))
+    {
+        horizontalOffset = 0;
+    }
+
     result = cfb_framebuffer_clear(statusDisplay, false);
-    if (result == 0)
+    for (size_t i = 0; (i < STRIP_DISPLAY_LINE_COUNT) && (result == 0); i++)
     {
-        result = drawLine(state->ipAddress, 0);
-    }
-    if (result == 0)
-    {
-        result = drawLine(mqttLine, STRIP_DISPLAY_LINE_SPACING);
-    }
-    if (result == 0)
-    {
-        result = drawLine(applicationLine, 2 * STRIP_DISPLAY_LINE_SPACING);
-    }
-    if (result == 0)
-    {
-        result = drawLine(temperatureLine, 3 * STRIP_DISPLAY_LINE_SPACING);
+        result = cfb_draw_text(statusDisplay, lines[i], horizontalOffset, i * STRIP_DISPLAY_LINE_SPACING);
     }
     if (result == 0)
     {
         result = cfb_framebuffer_finalize(statusDisplay);
-    }
-    if (result == 0)
-    {
-        /* Wrap the entire frame as in Z-Valve rather than clipping the last row. */
-        const uint8_t command[] = { 0x00, (uint8_t)(0x40 | verticalOffset) };
-        result = i2c_write_dt(&displayI2c, command, sizeof(command));
     }
     if (result < 0)
     {
@@ -207,6 +196,6 @@ int Strip_statusDisplayUpdate(const Strip_display_state_t *state)
     previousState = *state;
     previousUpdateMs = nowMs;
     hasPreviousState = true;
-    verticalOffset = (verticalOffset == STRIP_DISPLAY_MAX_START_LINE) ? 0U : verticalOffset + 1U;
+    horizontalOffset += STRIP_DISPLAY_CHARACTER_ADVANCE;
     return 0;
 }

@@ -109,9 +109,67 @@ int main() {
     assert(strcmp(displayLines[1], "MQTT Up") == 0);
     assert(strcmp(displayLines[2], "M1:Opn M2:Clsd") == 0);
     assert(strcmp(displayLines[3], "M3:ERR M4:Mov") == 0);
+    unsigned displayOffset = 0;
+    for (const unsigned expectedOffset : {0u, 6u, 12u, 18u, 24u, 30u, 36u, 42u, 0u}) {
+        const int fitted = status_display::fitHorizontalOffset(displayLines, displayOffset);
+        assert(fitted == static_cast<int>(expectedOffset));
+        for (const auto &line : displayLines) {
+            const size_t width = (strlen(line) - 1) * status_display::kCharacterAdvance +
+                status_display::kFontWidth;
+            assert(expectedOffset + width <= status_display::kDisplayWidth);
+        }
+        displayOffset = static_cast<unsigned>(fitted) + status_display::kCharacterAdvance;
+    }
+    const uint8_t longestIp[] = {255, 255, 255, 255};
+    status_display::formatLines(true, true, longestIp, displayMotors, displayLines);
+    displayOffset = 0;
+    for (const unsigned expectedOffset : {0u, 6u, 12u, 18u, 24u, 30u, 36u, 0u}) {
+        const int fitted = status_display::fitHorizontalOffset(displayLines, displayOffset);
+        assert(fitted == static_cast<int>(expectedOffset));
+        assert(expectedOffset + 89 <= status_display::kDisplayWidth);
+        displayOffset = static_cast<unsigned>(fitted) + status_display::kCharacterAdvance;
+    }
+    assert(status_display::fitHorizontalOffset(displayLines, 42) == 0);
+
+    char boundaryLines[status_display::kLineCount][status_display::kLineBufferSize]{};
+    strcpy(boundaryLines[0], "123456789012345");
+    assert(status_display::fitHorizontalOffset(boundaryLines, 39) == 39);
+    assert(status_display::fitHorizontalOffset(boundaryLines, 40) == 0);
+
     status_display::formatLines(false, true, displayIp, displayMotors, displayLines);
     assert(strcmp(displayLines[0], "Down") == 0);
     assert(strcmp(displayLines[1], "MQTT Down") == 0);
+    const valve::Status shortDisplayMotors[] = {
+        Status::Open, Status::Open, Status::Error, Status::Closing};
+    status_display::formatLines(false, true, displayIp, shortDisplayMotors, displayLines);
+    assert(status_display::fitHorizontalOffset(displayLines, 48) == 48);
+    assert(status_display::fitHorizontalOffset(displayLines, 54) == 0);
+    status_display::formatLines(true, true, longestIp, displayMotors, displayLines);
+    assert(status_display::fitHorizontalOffset(displayLines, 48) == 0);
+
+    for (const Status status : {Status::Open, Status::Closed, Status::Error,
+                                Status::Opening, Status::Closing, Status::Unknown}) {
+        const Status motors[] = {status, status, status, status};
+        for (const bool wifiUp : {false, true}) {
+            for (const bool mqttUp : {false, true}) {
+                status_display::formatLines(wifiUp, mqttUp, displayIp, motors, displayLines);
+                for (const auto &line : displayLines) {
+                    for (const char *character = line; *character; ++character) {
+                        assert(*character >= status_display::kFontFirstChar &&
+                               *character <= status_display::kFontLastChar);
+                        uint8_t pixels = 0;
+                        for (const uint8_t column :
+                             status_display::kStatusFont.glyphs[
+                                 *character - status_display::kFontFirstChar].columns) {
+                            assert((column & 0x80) == 0);
+                            pixels |= column;
+                        }
+                        assert(*character == ' ' || pixels != 0);
+                    }
+                }
+            }
+        }
+    }
 
     for (const char *payload : {"open", "on", "close", "off", "OPEN", "on\n", "", "openx"}) {
         const Command expected = strcmp(payload, "open") == 0 || strcmp(payload, "on") == 0

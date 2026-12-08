@@ -185,9 +185,12 @@ with power and all relay loads disconnected before wiring or powering it.
 
 The OLED shows the IPv4 address (or `Wi-Fi Down` until an address is ready),
 MQTT `Up`/`Down`, and zones 1–4 as `byp`, `on`, or `off`. These are commanded
-modes, not contact feedback. It refreshes on changes and every minute, shifting
-the display start line to reduce burn-in. Initialization or refresh errors are
-logged; the relay and existing seven-segment display continue operating. A
+modes, not contact feedback. It uses a 5x7 font with one pixel of character spacing
+and refreshes on changes and every minute. Each successful redraw advances the
+text one character (six pixels) to the right, wrapping to the left before any
+row would clip, to reduce burn-in. It does not shift the controller's display
+start line or modify Zephyr's framebuffer implementation. Initialization or
+refresh errors are logged; the relay and existing seven-segment display continue operating. A
 failed refresh is retried every five seconds; an initialization failure
 disables the OLED thread until restart.
 

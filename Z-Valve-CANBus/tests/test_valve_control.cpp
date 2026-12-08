@@ -97,6 +97,33 @@ int main() {
     assert(strcmp(displayLines[0], "Down") == 0);
     assert(strcmp(displayLines[1], "MQTT Down") == 0);
 
+    const valve::Status shiftMotors[] = {
+        Status::Open, Status::Open, Status::Open, Status::Open};
+    status_display::formatLines(false, false, displayIp, shiftMotors, displayLines);
+    unsigned displayOffset = 0;
+    for (const unsigned expected : {0U, 8U, 16U, 0U}) {
+        const int offset = status_display::fitHorizontalOffset(displayLines, displayOffset);
+        assert(offset == static_cast<int>(expected));
+        displayOffset = static_cast<unsigned>(offset) + status_display::kCharacterAdvance;
+    }
+
+    // A longer address must reset a shift that fitted the previous rows.
+    const uint8_t longestIp[] = {255, 255, 255, 255};
+    status_display::formatLines(true, true, longestIp, displayMotors, displayLines);
+    assert(status_display::fitHorizontalOffset(displayLines, 16) == 0);
+    assert(status_display::fitHorizontalOffset(displayLines, 8) == 0);
+    assert(strcmp(displayLines[0], "255.255.255.255") == 0);
+    status_display::formatLines(false, false, longestIp, shiftMotors, displayLines);
+    assert(status_display::fitHorizontalOffset(displayLines, 8) == 8);
+    assert(status_display::fitHorizontalOffset(displayLines, 24) == 0);
+
+    status_display::formatLines(false, false, longestIp, displayMotors, displayLines);
+    assert(status_display::fitHorizontalOffset(displayLines, 8) == 8);
+    assert(status_display::fitHorizontalOffset(displayLines, 16) == 0);
+
+    strcpy(displayLines[3], "1234567890123456");
+    assert(status_display::fitHorizontalOffset(displayLines, 0) == -ENOSPC);
+
     for (const char *payload : {"open", "on", "close", "off", "OPEN", "on\n", "", "openx"}) {
         const Command expected = strcmp(payload, "open") == 0 || strcmp(payload, "on") == 0
             ? Command::Open : strcmp(payload, "close") == 0 || strcmp(payload, "off") == 0

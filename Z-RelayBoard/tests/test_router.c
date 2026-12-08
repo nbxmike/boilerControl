@@ -209,6 +209,40 @@ static void test_status_display(void)
 	assert(strcmp(lines[1], "MQTT Down") == 0);
 }
 
+static void test_status_display_shift(void)
+{
+	struct app_network_status network = {
+		.wifi_up = true,
+		.ipv4 = {255, 255, 255, 255},
+	};
+	enum zone_mode modes[ROUTER_ZONE_COUNT] = {
+		ZONE_BYPASS, ZONE_BYPASS, ZONE_BYPASS, ZONE_BYPASS,
+	};
+	char lines[STATUS_DISPLAY_LINES][STATUS_DISPLAY_LINE_SIZE] = {0};
+
+	status_display_format(&network, modes, lines);
+	for (unsigned int offset = 0; offset <= 36; offset += 6) {
+		assert(status_display_fit_horizontal_offset(lines, offset) == (int)offset);
+	}
+	assert(status_display_fit_horizontal_offset(lines, 39) == 39);
+	assert(status_display_fit_horizontal_offset(lines, 40) == 0);
+	assert(status_display_fit_horizontal_offset(lines, 42) == 0);
+
+	network.wifi_up = false;
+	status_display_format(&network, modes, lines);
+	assert(status_display_fit_horizontal_offset(lines, 48) == 48);
+	assert(status_display_fit_horizontal_offset(lines, 51) == 51);
+	assert(status_display_fit_horizontal_offset(lines, 52) == 0);
+	assert(status_display_fit_horizontal_offset(lines, 54) == 0);
+
+	network.wifi_up = true;
+	status_display_format(&network, modes, lines);
+	assert(status_display_fit_horizontal_offset(lines, 54) == 0);
+	memset(lines, 0, sizeof(lines));
+	assert(status_display_fit_horizontal_offset(lines, 128) == 128);
+	assert(status_display_fit_horizontal_offset(lines, 129) == 0);
+}
+
 int main(void)
 {
 	test_commands();
@@ -217,6 +251,7 @@ int main(void)
 	test_timing();
 	test_display();
 	test_status_display();
+	test_status_display_shift();
 	puts("Routing, command validation, display and reporting tests passed");
 	return 0;
 }

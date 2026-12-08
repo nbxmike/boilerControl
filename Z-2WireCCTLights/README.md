@@ -126,8 +126,9 @@ isolated LAN, as TLS and provisioning are not implemented.
 
 The optional SH1106 displays IPv4 or `down`, MQTT Up/Down, ON/OFF and
 brightness, then mireds. MQTT is Up only after subscriptions and setup.
-It redraws on changes or every minute; as in Z-Valve, the SH1106 start
-line advances 0..32 pixels and wraps the whole frame to reduce burn-in.
+It redraws on changes or every minute; as in Z-Valve and Z-MOSFETBoard,
+each redraw shifts the text right by one character to reduce burn-in,
+returning to the left before the longest line would be clipped.
 Display setup failure is logged and control continues; refresh failures are
 retried after five seconds. The 5x7 font permits a full IPv4 address.
 

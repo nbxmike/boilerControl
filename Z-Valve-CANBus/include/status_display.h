@@ -1,5 +1,6 @@
 #pragma once
 
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -10,6 +11,10 @@ namespace status_display {
 
 constexpr unsigned kLineCount = 4;
 constexpr unsigned kLineBufferSize = 20;
+constexpr unsigned kDisplayWidth = 128;
+constexpr uint8_t kFontWidth = 10;
+constexpr int8_t kKerning = -2;
+constexpr unsigned kCharacterAdvance = kFontWidth + kKerning;
 
 /*
  * Map a valve state to the short label used on the display.
@@ -48,6 +53,25 @@ inline void formatLines(bool wifiUp, bool mqttUp, const uint8_t ipv4[4],
              motorLabel(motorStatuses[0]), motorLabel(motorStatuses[1]));
     snprintf(lines[3], kLineBufferSize, "M3:%s M4:%s",
              motorLabel(motorStatuses[2]), motorLabel(motorStatuses[3]));
+}
+
+/*
+ * Keep all rows visible, wrapping a proposed horizontal shift back to the left.
+ * Args: lines - formatted rows; proposedOffset - next character-aligned position.
+ * Returns: Horizontal pixel offset, or -ENOSPC if a row cannot fit even at the left.
+ */
+inline int fitHorizontalOffset(const char (&lines)[kLineCount][kLineBufferSize],
+                               unsigned proposedOffset) {
+    size_t maxWidth = 0;
+    for (const auto &line : lines) {
+        const size_t length = strlen(line);
+        const size_t width = length == 0 ? 0 :
+            (length - 1) * kCharacterAdvance + kFontWidth;
+        if (width > maxWidth) maxWidth = width;
+    }
+    if (maxWidth > kDisplayWidth) return -ENOSPC;
+    return proposedOffset > kDisplayWidth - maxWidth ? 0 :
+        static_cast<int>(proposedOffset);
 }
 
 /*

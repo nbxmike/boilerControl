@@ -16,6 +16,9 @@
         cool_output: cool {
             pwms = <&ledc0 STRIP_COOL_CHANNEL STRIP_PWM_PERIOD_NS STRIP_PWM_FLAGS>;
         };
+        status_led: status {
+            pwms = <&ledc0 STRIP_STATUS_LED_CHANNEL STRIP_PWM_PERIOD_NS STRIP_STATUS_LED_PWM_FLAGS>;
+        };
     };
 
     strip_unused {
@@ -27,20 +30,14 @@
             gpios = <&gpio0 STRIP_UNUSED_4_GPIO STRIP_UNUSED_FLAGS>;
         };
     };
-
-    strip_status {
-        compatible = "gpio-leds";
-        status_led: led {
-            gpios = <&gpio0 STRIP_STATUS_LED_GPIO GPIO_ACTIVE_HIGH>;
-        };
-    };
 };
 
 &pinctrl {
     strip_pwm_pins: strip_pwm_pins {
         group1 {
             pinmux = <ESP32_PINMUX(STRIP_WARM_GPIO, ESP_NOSIG, (ESP_LEDC_LS_SIG_OUT0 + STRIP_WARM_CHANNEL))>,
-                     <ESP32_PINMUX(STRIP_COOL_GPIO, ESP_NOSIG, (ESP_LEDC_LS_SIG_OUT0 + STRIP_COOL_CHANNEL))>;
+                     <ESP32_PINMUX(STRIP_COOL_GPIO, ESP_NOSIG, (ESP_LEDC_LS_SIG_OUT0 + STRIP_COOL_CHANNEL))>,
+                     <ESP32_PINMUX(STRIP_STATUS_LED_GPIO, ESP_NOSIG, (ESP_LEDC_LS_SIG_OUT0 + STRIP_STATUS_LED_CHANNEL))>;
             output-enable;
         };
     };
@@ -58,6 +55,10 @@
     };
     channel@1 {
         reg = <STRIP_COOL_CHANNEL>;
+        timer = <STRIP_PWM_TIMER>;
+    };
+    channel@2 {
+        reg = <STRIP_STATUS_LED_CHANNEL>;
         timer = <STRIP_PWM_TIMER>;
     };
 };

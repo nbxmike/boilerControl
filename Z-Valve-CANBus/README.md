@@ -74,9 +74,11 @@ An open wire cannot be distinguished from a real endpoint; shorts to
 ground, welded contacts, and failed pull-ups are not detected.
 
 The SH1106 remains at address **0x3c**, 128x64, SDA21/SCL22. It shows IP,
-MQTT readiness, and four valve states with change/minute refresh and the
-existing one-pixel vertical offset cycle. A missing display does not disable
-motors or networking.
+MQTT readiness, and four valve states with change/minute refresh. Each successful
+redraw advances the text one character (8 pixels) to the right, returning to the
+left before the longest row would be clipped. Rows stay at their fixed vertical
+positions; no controller start-line commands are used. A missing display does
+not disable motors or networking.
 
 ## Configure and build
 
