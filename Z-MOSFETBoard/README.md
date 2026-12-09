@@ -7,9 +7,11 @@ connects to Wi-Fi and an MQTT broker for control and reporting.
 An optional local SH1106 OLED reports network, MQTT, and lighting status.
 
 The firmware originated within a collection of ESP32 projects and adopted the
-MQTT topic structure of the virtual light in
+native MQTT command structure of the virtual light in
 [kitchenSpecter.py](Sample/kitchenSpecter.py). It is maintained as a standalone
 application; the sample is a historical reference, not a build dependency.
+The physical device uses `KitchenCombinedStrip` and also implements the Tasmota
+command/state subset used by the kitchen automations.
 
 The generic build target is `esp32_devkitc/esp32/procpu` (ESP32, not ESP32-S2 / ESP32-S3 / ESP32-C3 / etc).  Commercially available hardware is readily available at the time of this writing from source such as aliexpress and e-bay.  It is generically often called the "ESP32 MOSFET X4 board"
 
@@ -56,7 +58,7 @@ and within 0..7. Warm, cool, and the status LED share a timer and period.
 
 All outputs are initialized inactive before networking. A power-off command
 retains brightness/temperature but sets both duties to zero. Linear mired
-blending uses 153 mireds as fully cool and 454 as fully warm; the **sum** of
+blending uses 153 mireds as fully cool and 500 as fully warm; the **sum** of
 warm/cool duties equals brightness/254 (apart from integer quantization).
 This is electrical blending, not calibrated photometric/black-body CCT.
 Use external gate pulldowns or appropriate board circuitry to keep the load
@@ -119,17 +121,68 @@ continues without further display updates.
 
 ## MQTT contract
 
-Topics use the device name `KitchenLedStrip` and are case-sensitive.
+Topics use the device name `KitchenCombinedStrip` and are case-sensitive.
+The old `KitchenLedStrip` topics are no longer subscribed or published.
+When upgrading an existing installation, remove its obsolete retained
+`homeassistant/light/KitchenLedStrip/light/config` discovery message and update
+any other clients still using the old root. Do not run another device (including
+the previous Tasmota firmware) on the same MQTT root.
+
+### Kitchen automation compatibility
+
+The Python scripts in `D:\SideQuests\MQTTs\Automations` use these topics:
 
 | Subscribe | Payload / behavior |
 | --- | --- |
-| `cmnd/KitchenLedStrip/POWER` | ON/OFF; also TRUE/FALSE, YES/NO, 1/0 (case-insensitive) |
-| `cmnd/KitchenLedStrip/SET` | Same as POWER; not a JSON topic |
-| `cmnd/KitchenLedStrip/brightness` | Numeric text, truncated and clamped to 1..254; does not change power |
-| `cmnd/KitchenLedStrip/brightnessWithOnOff` | Same, also turns on after validation |
-| `cmnd/KitchenLedStrip/colorTemp` | Numeric mired text, truncated and clamped to 153..454; does not change power |
-| `cmnd/KitchenLedStrip/colorTempWithOnOff` | Same, also turns on after validation |
-| `lights/KitchenLedStrip/set` | JSON `state`, `brightness`, `color_temp`, or nested `color.temp` |
+| `cmnd/KitchenCombinedStrip/Backlog0` | Semicolon-separated `Power ON/OFF`, `Dimmer 0..100`, `CT 153..500`, with optional `Fade2 0/1` and `Speed2 1..40` prefixes |
+| `cmnd/KitchenCombinedStrip/STATE` | Empty payload; replies with state without changing the light or manual flags |
+
+`Dimmer` uses percentages, converted to the native 1..254 scale with rounding.
+Nonzero `Dimmer` and `CT` turn the light ON; `Dimmer 0` turns it OFF without
+discarding stored brightness. `Fade2`/`Speed2` apply to the next light command
+only, with Speed2 measured in 0.5-second steps. Without prefixes changes are
+immediate. Backlog command words are case-insensitive.
+
+For example, the vacancy dimming scene is:
+
+```text
+Fade2 1; Speed2 6; Dimmer 15; Fade2 1; Speed2 6; CT 500
+```
+
+Each backlog is validated atomically and applied as a single combined target;
+the last light command's fade duration controls the transition. Invalid or
+unsupported entries reject the whole backlog and are logged. This is the subset
+required by the automations, not a full Tasmota command interpreter.
+Fades interpolate both PWM channels without blocking MQTT, manual-flag timers,
+or the display; a new command starts from the last applied PWM frame.
+Network-loss shutdown still cancels fades and turns the outputs OFF immediately.
+
+At startup/reconnect, after each accepted command, and on a STATE request,
+the firmware publishes retained snapshots to both
+`stat/KitchenCombinedStrip/RESULT` and `tele/KitchenCombinedStrip/STATE`:
+
+```json
+{"POWER":"ON","Dimmer":15,"CT":500}
+```
+
+Snapshots report the accepted target, not intermediate fade frames, so automated
+changes are not mistaken for manual brightness changes. Both
+`Actions/kitchen_dimming.py` and `Actions/kitchen_early_morning_on.py` consume
+these replies and request STATE on connect. `Actions/default_color_temp.py`
+and `Routers/kitchen_spectre_router.py` send compatible Backlog0 commands.
+These four scripts need no changes.
+
+### Native commands and Home Assistant
+
+| Subscribe | Payload / behavior |
+| --- | --- |
+| `cmnd/KitchenCombinedStrip/POWER` | ON/OFF; also TRUE/FALSE, YES/NO, 1/0 (case-insensitive) |
+| `cmnd/KitchenCombinedStrip/SET` | Same as POWER; not a JSON topic |
+| `cmnd/KitchenCombinedStrip/brightness` | Numeric text, truncated and clamped to 1..254; does not change power |
+| `cmnd/KitchenCombinedStrip/brightnessWithOnOff` | Same, also turns on after validation |
+| `cmnd/KitchenCombinedStrip/colorTemp` | Numeric mired text, truncated and clamped to 153..500; does not change power |
+| `cmnd/KitchenCombinedStrip/colorTempWithOnOff` | Same, also turns on after validation |
+| `lights/KitchenCombinedStrip/set` | JSON `state`, `brightness`, `color_temp`, or nested `color.temp` |
 
 JSON example: `{"state":"ON","brightness":127,"color_temp":300}`.
 Numeric strings/decimals are accepted. Top-level `color_temp` takes precedence
@@ -137,12 +190,12 @@ over nested `color.temp`. A JSON brightness/temperature command without `state`
 does not implicitly turn on. Unknown fields are ignored; a command with no
 supported fields is rejected and logged.
 
-Every accepted command publishes these retained QoS 0 states:
+Every accepted command or state request also publishes these retained QoS 0 states:
 
-- `stat/KitchenLedStrip/POWER`: `ON` or `OFF`
-- `stat/KitchenLedStrip/brightness`: decimal 1..254
-- `stat/KitchenLedStrip/colorTemp`: decimal mireds 153..454
-- `lights/KitchenLedStrip/state`, for example:
+- `stat/KitchenCombinedStrip/POWER`: `ON` or `OFF`
+- `stat/KitchenCombinedStrip/brightness`: decimal 1..254
+- `stat/KitchenCombinedStrip/colorTemp`: decimal mireds 153..500
+- `lights/KitchenCombinedStrip/state`, for example:
 
 ```json
 {"device":"CCTLedStrip","state":"ON","brightness":127,"color_temp":300,"color_mode":"ct","time_utc":"2026-11-26T19:00:00Z"}
@@ -150,9 +203,9 @@ Every accepted command publishes these retained QoS 0 states:
 
 The application publishes retained manual-control flags on these topics:
 
-- `stat/KitchenLedStrip/manuallyTriggeredPower`
-- `stat/KitchenLedStrip/manuallyTriggeredBrightness`
-- `stat/KitchenLedStrip/manuallyTriggeredColorTemp`
+- `stat/KitchenCombinedStrip/manuallyTriggeredPower`
+- `stat/KitchenCombinedStrip/manuallyTriggeredBrightness`
+- `stat/KitchenCombinedStrip/manuallyTriggeredColorTemp`
 
 The flag for each field supplied by a command is set to `ON` and cleared to
 `OFF` after five seconds. At startup and after reconnect, all three are
@@ -160,8 +213,8 @@ published as `OFF`. `WithOnOff` commands set only the corresponding brightness
 or temperature flag.
 
 Retained discovery is published to
-`homeassistant/light/KitchenLedStrip/light/config`, with JSON schema,
-brightness scale 254 and a range of 153 to 454 mireds. The device's unique ID
+`homeassistant/light/KitchenCombinedStrip/light/config`, with JSON schema,
+brightness scale 254 and a range of 153 to 500 mireds. The device's unique ID
 is `esp32_CCTLedStrip_01`. Discovery advertises the standard `color_temp`
 mode while state reports `"color_mode":"ct"`.
 
@@ -171,7 +224,7 @@ The OLED's MQTT indicator is local only; it is not an MQTT availability topic.
 
 At startup and reconnect, power resets OFF while stored brightness and
 temperature survive. Settings are RAM-only; a reboot restores OFF, brightness
-127 and 454 mireds.
+127 and 500 mireds.
 
 Subscriptions request QoS 1; incoming QoS 0/1 is supported. QoS 1 is acknowledged
 after the complete payload is consumed. Commands must be **non-retained**;
@@ -309,8 +362,9 @@ ctest --test-dir build-tests --output-on-failure
 
 Tests cover scalar/JSON topic behavior, clamping, ON/OFF semantics, nested
 temperature precedence, malformed input and atomic rejection, plus all
-76,708 valid brightness/temperature pairs, PWM endpoints, and status LED
-PWM duty and blink timing.
+88,392 valid brightness/temperature pairs, PWM endpoints, Tasmota Backlog0
+commands and STATE replies, percent conversion, timed/interrupted fades,
+immediate shutdown and PWM faults during fades, and status LED PWM duty and blink timing.
 They do not replace oscilloscope/load testing or on-board Wi-Fi/broker testing.
 
 Source follows these coding conventions:

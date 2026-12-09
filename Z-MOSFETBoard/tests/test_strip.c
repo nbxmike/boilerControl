@@ -36,11 +36,11 @@ static Strip_command_t parse(const char *topic, /**< Command topic under test. *
 static void identityAndTopics(void)
 {
     assert(strcmp(STRIP_DEVICE_NAME, "CCTLedStrip") == 0);
-    assert(strcmp(STRIP_COMMAND_PREFIX, "cmnd/KitchenLedStrip/") == 0);
-    assert(strcmp(STRIP_STATE_PREFIX, "stat/KitchenLedStrip/") == 0);
-    assert(strcmp(STRIP_HA_COMMAND, "lights/KitchenLedStrip/set") == 0);
-    assert(strcmp(STRIP_HA_STATE, "lights/KitchenLedStrip/state") == 0);
-    assert(strcmp(STRIP_HA_DISCOVERY, "homeassistant/light/KitchenLedStrip/light/config") == 0);
+    assert(strcmp(STRIP_COMMAND_PREFIX, "cmnd/KitchenCombinedStrip/") == 0);
+    assert(strcmp(STRIP_STATE_PREFIX, "stat/KitchenCombinedStrip/") == 0);
+    assert(strcmp(STRIP_HA_COMMAND, "lights/KitchenCombinedStrip/set") == 0);
+    assert(strcmp(STRIP_HA_STATE, "lights/KitchenCombinedStrip/state") == 0);
+    assert(strcmp(STRIP_HA_DISCOVERY, "homeassistant/light/KitchenCombinedStrip/light/config") == 0);
 }
 
 static void scalarCommands(void)
@@ -124,7 +124,7 @@ static void pwmMixing(void)
     state.brightness = STRIP_BRIGHTNESS_DEFAULT;
     state.colorTemp = 300;
     pulses = Strip_computePwm(&state, STRIP_PWM_PERIOD_NS);
-    assert((pulses.warmNs == 244186) && (pulses.coolNs == 255814));
+    assert((pulses.warmNs == 211815) && (pulses.coolNs == 288185));
     for (uint16_t i = STRIP_BRIGHTNESS_MIN; i <= STRIP_BRIGHTNESS_MAX; ++i) /**< Brightness sweep index. */
     {
         state.brightness = i;
@@ -159,13 +159,107 @@ static void atomicRejection(void)
     assert(result == -EINVAL);
 }
 
-int main(void)
+static void automationCommands(void)
 {
+    Strip_command_t command = parse(STRIP_COMMAND_PREFIX "STATE", "", 0);
+    char json[128];
+
+    assert(command.stateRequest && !command.state.power);
+    for (size_t i = 0; i < Strip_fieldCount; ++i)
+    {
+        assert(!command.touched[i]);
+    }
+    Strip_state_t onState = { .power = true, .brightness = 200, .colorTemp = 300 };
+    char empty[] = "";
+    assert(Strip_parseCommand(STRIP_COMMAND_PREFIX "STATE", empty, 0, &onState, &command) == 0);
+    assert(command.stateRequest && command.state.power && command.state.brightness == 200 &&
+           command.state.colorTemp == 300 && command.transitionMs == 0);
+    command = parse(STRIP_COMMAND_PREFIX "Backlog0", "Dimmer 50; CT 500", 0);
+    assert(command.state.power && command.state.brightness == 127 && command.state.colorTemp == 500);
+    assert(Strip_formatTasmotaState(&command.state, json, sizeof(json)) == 0);
+    assert(strcmp(json, "{\"POWER\":\"ON\",\"Dimmer\":50,\"CT\":500}") == 0);
+    assert(Strip_formatTasmotaState(&command.state, json, 4) == -ENOSPC);
+
+    command = parse(STRIP_COMMAND_PREFIX "Backlog0", "Fade2 1; Speed2 6; Dimmer 15; Fade2 1; Speed2 6; CT 500", 0);
+    assert(command.state.power && command.state.brightness == 38 && command.state.colorTemp == 500);
+    assert(command.transitionMs == 3000);
+    command = parse(STRIP_COMMAND_PREFIX "Backlog0", "Fade2 0; Power OFF", 0);
+    assert(!command.state.power && command.transitionMs == 0);
+    command = parse(STRIP_COMMAND_PREFIX "Backlog0", "Fade2 0; Power ON", 0);
+    assert(command.state.power);
+    command = parse(STRIP_COMMAND_PREFIX "Backlog0", "Fade2 0; Dimmer 80", 0);
+    assert(command.state.power && command.state.brightness == 203);
+    command = parse(STRIP_COMMAND_PREFIX "Backlog0", "fade2 1; speed2 40; ct 153", 0);
+    assert(command.state.power && command.state.colorTemp == 153 && command.transitionMs == 20000);
+    command = parse(STRIP_COMMAND_PREFIX "Backlog0", "Dimmer 0", 0);
+    assert(!command.state.power && command.state.brightness == initialState.brightness);
+    for (unsigned int dimmer = 1; dimmer <= 100; ++dimmer)
+    {
+        char text[32];
+        char expected[32];
+        snprintf(text, sizeof(text), "Dimmer %u", dimmer);
+        command = parse(STRIP_COMMAND_PREFIX "Backlog0", text, 0);
+        assert(Strip_formatTasmotaState(&command.state, json, sizeof(json)) == 0);
+        snprintf(expected, sizeof(expected), "\"Dimmer\":%u,", dimmer);
+        assert(strstr(json, expected) != NULL);
+    }
+    (void)parse(STRIP_COMMAND_PREFIX "Backlog0", "Fade2 2; Dimmer 50", -EINVAL);
+    (void)parse(STRIP_COMMAND_PREFIX "Backlog0", "Speed2 0; CT 300", -EINVAL);
+    (void)parse(STRIP_COMMAND_PREFIX "Backlog0", "Speed2 41; CT 300", -EINVAL);
+    (void)parse(STRIP_COMMAND_PREFIX "Backlog0", "Dimmer 101", -EINVAL);
+    (void)parse(STRIP_COMMAND_PREFIX "Backlog0", "Dimmer NaN", -EINVAL);
+    (void)parse(STRIP_COMMAND_PREFIX "Backlog0", "Power ON; CT 501", -EINVAL);
+    (void)parse(STRIP_COMMAND_PREFIX "Backlog0", "Power ON; CT -1", -EINVAL);
+    (void)parse(STRIP_COMMAND_PREFIX "Backlog0", "Power ON; Unknown 1", -ENOTSUP);
+    (void)parse(STRIP_COMMAND_PREFIX "Backlog0", "Fade2 1", -ENOTSUP);
+    (void)parse(STRIP_COMMAND_PREFIX "Backlog0", "", -EINVAL);
+    (void)parse(STRIP_COMMAND_PREFIX "POWER", "", -EINVAL);
+    (void)parse(STRIP_COMMAND_PREFIX "STATE", "ON", -EINVAL);
+    (void)parse("cmnd/KitchenLedStrip/POWER", "ON", -ENOTSUP);
+
+    char invalid[] = "Dimmer 50; CT bad";
+    Strip_command_t before;
+    memset(&command, 0x5a, sizeof(command));
+    memcpy(&before, &command, sizeof(before));
+    assert(Strip_parseCommand(STRIP_COMMAND_PREFIX "Backlog0", invalid, strlen(invalid), &initialState, &command) ==
+           -EINVAL);
+    assert(memcmp(&before, &command, sizeof(command)) == 0);
+}
+
+static void fadeFrames(void)
+{
+    Strip_fade_t fade = { .start = { 1000000, 0 }, .target = { 0, 1000000 }, .startedMs = 100, .durationMs = 3000 };
+    Strip_pwm_t frame = Strip_fadePwm(&fade, 0);
+    assert(frame.warmNs == 1000000 && frame.coolNs == 0);
+    frame = Strip_fadePwm(&fade, 1600);
+    assert(frame.warmNs == 500000 && frame.coolNs == 500000);
+    frame = Strip_fadePwm(&fade, 3100);
+    assert(frame.warmNs == 0 && frame.coolNs == 1000000);
+    frame = Strip_fadePwm(&fade, 9999);
+    assert(frame.warmNs == 0 && frame.coolNs == 1000000);
+    fade.durationMs = 0;
+    frame = Strip_fadePwm(&fade, 100);
+    assert(frame.warmNs == 0 && frame.coolNs == 1000000);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 3)
+    {
+        Strip_command_t command = parse(argv[1], argv[2], 0);
+        char json[128];
+        assert(Strip_formatTasmotaState(&command.state, json, sizeof(json)) == 0);
+        printf("{\"state\":%s,\"transition_ms\":%u,\"state_request\":%s}\n", json, (unsigned int)command.transitionMs,
+               command.stateRequest ? "true" : "false");
+        return 0;
+    }
     identityAndTopics();
     scalarCommands();
     jsonCommands();
+    automationCommands();
+    fadeFrames();
     pwmMixing();
     atomicRejection();
-    puts("PASS: scalar/JSON commands, atomic rejection and all 76,708 CCT duty combinations");
+    puts("PASS: scalar/JSON/automation commands, fades, atomic rejection and all 88,392 CCT duty combinations");
     return 0;
 }

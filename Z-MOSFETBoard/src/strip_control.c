@@ -4,6 +4,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -325,10 +326,122 @@ static int jsonCommand(char *payload, /**< Mutable JSON object payload. */
                : -ENOTSUP;
 }
 
+static int tasmotaInteger(const char *text, uint16_t minimum, uint16_t maximum, uint16_t *value)
+{
+    unsigned long number = 0;
+    char *end = NULL;
+
+    if ((*text < '0') || (*text > '9'))
+    {
+        return -EINVAL;
+    }
+    errno = 0;
+    number = strtoul(text, &end, 10);
+    if ((*end != '\0') || (errno == ERANGE) || (number < minimum) || (number > maximum))
+    {
+        return -EINVAL;
+    }
+    *value = (uint16_t)number;
+    return 0;
+}
+
+/* Backlog0 is an atomic light update, with one-shot Fade2/Speed2 prefixes per light command. */
+static int tasmotaBacklog(char *payload, Strip_command_t *command)
+{
+    char *entry = payload;
+    bool fade = false;
+    uint16_t speed = 1;
+    bool actionable = false;
+
+    while (entry != NULL)
+    {
+        char text[STRIP_SCALAR_CAPACITY];
+        char *next = strchr(entry, ';');
+        char *argument = NULL;
+        uint16_t value = 0;
+        int result = 0;
+
+        if (next != NULL)
+        {
+            *next++ = '\0';
+        }
+        result = scalarText(entry, strlen(entry), text, sizeof(text));
+        if (result < 0)
+        {
+            return result;
+        }
+        argument = text;
+        while ((*argument != '\0') && !isspace((unsigned char)*argument))
+        {
+            ++argument;
+        }
+        if (*argument == '\0')
+        {
+            return -EINVAL;
+        }
+        *argument++ = '\0';
+        while (isspace((unsigned char)*argument))
+        {
+            ++argument;
+        }
+        if (equalIgnoreCase(text, "FADE2"))
+        {
+            result = tasmotaInteger(argument, 0, 1, &value);
+            fade = value != 0;
+        }
+        else if (equalIgnoreCase(text, "SPEED2"))
+        {
+            result = tasmotaInteger(argument, 1, 40, &speed);
+        }
+        else
+        {
+            if (equalIgnoreCase(text, "POWER"))
+            {
+                result = booleanText(argument, &command->state.power);
+                command->touched[Strip_powerField] = true;
+            }
+            else if (equalIgnoreCase(text, "DIMMER"))
+            {
+                result = tasmotaInteger(argument, 0, 100, &value);
+                if (result == 0)
+                {
+                    command->state.power = value != 0;
+                    if (value != 0)
+                    {
+                        command->state.brightness = (value * STRIP_BRIGHTNESS_MAX + 50U) / 100U;
+                    }
+                    command->touched[Strip_brightnessField] = true;
+                }
+            }
+            else if (equalIgnoreCase(text, "CT"))
+            {
+                result =
+                    tasmotaInteger(argument, STRIP_COLOR_TEMP_MIN, STRIP_COLOR_TEMP_MAX, &command->state.colorTemp);
+                command->state.power = true;
+                command->touched[Strip_temperatureField] = true;
+            }
+            else
+            {
+                return -ENOTSUP;
+            }
+            command->transitionMs = fade ? speed * 500U : 0U;
+            fade = false;
+            speed = 1;
+            actionable = true;
+        }
+        if (result < 0)
+        {
+            return result;
+        }
+        entry = next;
+    }
+    return actionable ? 0 : -ENOTSUP;
+}
+
 int Strip_parseCommand(const char *topic, /**< MQTT command topic. */
                        char *payload, /**< NUL-terminated command payload. */
                        size_t length, /**< Payload bytes excluding terminator. */
-                       const Strip_state_t *current, /**< Current successfully applied state. */
+                       const Strip_state_t *current, /**< Current accepted target settings. */
                        Strip_command_t *command) /**< Validated candidate command. */
 {
     Strip_command_t candidate = { 0 }; /**< Private state preventing partial updates after validation failure. */
@@ -336,13 +449,29 @@ int Strip_parseCommand(const char *topic, /**< MQTT command topic. */
     int result = 0; /**< Command decoding status. */
     bool withOnOff = false; /**< Whether the scalar topic explicitly turns power on. */
 
-    if ((topic == NULL) || (payload == NULL) || (current == NULL) || (command == NULL) || (length == 0) ||
+    if ((topic == NULL) || (payload == NULL) || (current == NULL) || (command == NULL) ||
         (length > STRIP_COMMAND_CAPACITY) || (memchr(payload, '\0', length) != NULL))
     {
         return -EINVAL;
     }
     candidate.state = *current;
-    if (strcmp(topic, STRIP_HA_COMMAND) == 0)
+    if (strcmp(topic, STRIP_COMMAND_PREFIX "STATE") == 0)
+    {
+        if (length != 0)
+        {
+            return -EINVAL;
+        }
+        candidate.stateRequest = true;
+    }
+    else if (length == 0)
+    {
+        return -EINVAL;
+    }
+    else if (strcmp(topic, STRIP_COMMAND_PREFIX "Backlog0") == 0)
+    {
+        result = tasmotaBacklog(payload, &candidate);
+    }
+    else if (strcmp(topic, STRIP_HA_COMMAND) == 0)
     {
         result = jsonCommand(payload, length, &candidate);
     }
@@ -402,9 +531,36 @@ Strip_pwm_t Strip_computePwm(const Strip_state_t *state, /**< Validated light se
     {
         return pulses;
     }
+
     totalNs = ((uint64_t)periodNs * state->brightness) / STRIP_BRIGHTNESS_MAX;
     warmFraction = state->colorTemp - STRIP_COLOR_TEMP_MIN;
     pulses.warmNs = (uint32_t)((totalNs * warmFraction) / temperatureSpan);
     pulses.coolNs = (uint32_t)(totalNs - pulses.warmNs);
     return pulses;
+}
+
+Strip_pwm_t Strip_fadePwm(const Strip_fade_t *fade, int64_t nowMs)
+{
+    Strip_pwm_t pulses = fade->start;
+    int64_t elapsed = nowMs - fade->startedMs;
+
+    if ((fade->durationMs == 0) || (elapsed >= fade->durationMs))
+    {
+        return fade->target;
+    }
+    if (elapsed > 0)
+    {
+        pulses.warmNs += ((int64_t)fade->target.warmNs - fade->start.warmNs) * elapsed / fade->durationMs;
+        pulses.coolNs += ((int64_t)fade->target.coolNs - fade->start.coolNs) * elapsed / fade->durationMs;
+    }
+    return pulses;
+}
+
+int Strip_formatTasmotaState(const Strip_state_t *state, char *payload, size_t capacity)
+{
+    unsigned int dimmer = (state->brightness * 100U + STRIP_BRIGHTNESS_MAX / 2U) / STRIP_BRIGHTNESS_MAX;
+    int length = snprintf(payload, capacity, "{\"POWER\":\"%s\",\"Dimmer\":%u,\"CT\":%u}", state->power ? "ON" : "OFF",
+                          dimmer, state->colorTemp);
+
+    return ((length < 0) || ((size_t)length >= capacity)) ? -ENOSPC : 0;
 }

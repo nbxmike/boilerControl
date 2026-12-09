@@ -57,7 +57,7 @@ static bool mqttReady; /**< MQTT connection and application setup are fully oper
 static bool statusDisplayReady; /**< OLED initialization succeeded and remains usable. */
 static int sessionError; /**< Callback error propagated to the main network loop. */
 static int64_t pingDeadlineMs; /**< Deadline for an outstanding keepalive response, or zero. */
-static Strip_state_t lightState = /**< Last settings actually applied to the PWM hardware. */
+static Strip_state_t lightState = /**< Accepted target settings; PWM may still be fading towards them. */
     {
         .power = false,
         .brightness = STRIP_BRIGHTNESS_DEFAULT,
@@ -78,6 +78,8 @@ static const char *const commandTopics[] = /**< Exact command topics requested f
         STRIP_COMMAND_PREFIX "brightnessWithOnOff",
         STRIP_COMMAND_PREFIX "colorTemp",
         STRIP_COMMAND_PREFIX "colorTempWithOnOff",
+        STRIP_COMMAND_PREFIX "Backlog0",
+        STRIP_COMMAND_PREFIX "STATE",
         STRIP_HA_COMMAND,
     };
 // clang-format off
@@ -276,7 +278,7 @@ static int publishText(const char *topic, /**< Retained publication topic. */
     return mqtt_publish(&mqttClient, &publication);
 }
 
-/* Publish all four sample state representations after every accepted command, including repeated values. */
+/* Publish target settings once per command, not intermediate fade frames that look like manual changes. */
 static int publishState(void)
 {
     char number[STRIP_TIME_CAPACITY]; /**< Decimal brightness or mired text. */
@@ -319,6 +321,18 @@ static int publishState(void)
     if (result == 0)
     {
         result = publishText(STRIP_HA_STATE, json);
+    }
+    if (result == 0)
+    {
+        result = Strip_formatTasmotaState(&lightState, json, sizeof(json));
+    }
+    if (result == 0)
+    {
+        result = publishText(STRIP_TASMOTA_RESULT, json);
+    }
+    if (result == 0)
+    {
+        result = publishText(STRIP_TASMOTA_STATE, json);
     }
     return result;
 }
@@ -421,9 +435,17 @@ static void receiveCommand(const struct mqtt_publish_param *publication) /**< In
     {
         LOG_WRN("Rejected invalid/unsupported command on %s: %d", topic, result);
     }
+    else if (command.stateRequest)
+    {
+        sessionError = publishState();
+        if (sessionError < 0)
+        {
+            return;
+        }
+    }
     else
     {
-        result = Strip_hardwareApply(&command.state);
+        result = Strip_hardwareTransition(&command.state, command.transitionMs, k_uptime_get());
         if (result < 0)
         {
             lightState.power = false;
@@ -565,6 +587,11 @@ static int serviceMqttCore(void)
         {
             pingDeadlineMs = k_uptime_get() + handshakeMs;
         }
+    }
+    result = Strip_hardwareUpdate(k_uptime_get());
+    if (result < 0)
+    {
+        return result;
     }
     return clearExpiredFlags();
 }

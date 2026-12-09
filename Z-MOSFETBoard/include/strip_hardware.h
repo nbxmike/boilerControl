@@ -9,4 +9,8 @@ int Strip_hardwareInit(void);
 /* Apply a validated state; a PWM failure forces both channels off and returns an error. */
 int Strip_hardwareApply(const Strip_state_t *state); /**< Candidate light settings to apply. */
 
+/* Start a fade from the last applied PWM frame, replacing any transition in progress. */
+int Strip_hardwareTransition(const Strip_state_t *state, uint32_t durationMs, int64_t nowMs);
+int Strip_hardwareUpdate(int64_t nowMs);
+
 #endif

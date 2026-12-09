@@ -40,15 +40,16 @@ In the web UI, go to **Configuration > Configure MQTT** and enter:
 - Host: the broker address from your `local.conf` (`STRIP_MQTT_*` settings)
 - Port: `STRIP_MQTT_PORT` from your `local.conf`
 - Username and password: the `STRIP_MQTT_*` values from your `local.conf`
-- Topic: `KitchenLedStrip`
+- Topic: `KitchenCombinedStrip`
 - Full topic: leave the default `%prefix%/%topic%/`
 
 With the default prefixes, Tasmota uses:
-- Commands: `cmnd/KitchenLedStrip/<Command>`
-- State: `stat/KitchenLedStrip/<Result>`
-- Telemetry: `tele/KitchenLedStrip/...`
+- Commands: `cmnd/KitchenCombinedStrip/<Command>`
+- State: `stat/KitchenCombinedStrip/<Result>`
+- Telemetry: `tele/KitchenCombinedStrip/...`
 
-These match the topic base the Zephyr firmware uses. Tasmota command names are case-insensitive, so `cmnd/KitchenLedStrip/power` and `cmnd/KitchenLedStrip/POWER` both work.
+These match the topic base the Zephyr firmware uses. Tasmota command names are case-insensitive, so `cmnd/KitchenCombinedStrip/power` and `cmnd/KitchenCombinedStrip/POWER` both work.
+Zephyr supports only the automation subset described in its [MQTT contract](README.md#kitchen-automation-compatibility), not all commands in this Tasmota guide.
 
 ## Step 3: Create a template for the two MOSFETs
 
@@ -80,26 +81,26 @@ Tasmota treats two PWM outputs as a CCT light. Check this in the console:
 - `Status 11` should show a light with color temperature support, and `CT` should be listed.
 - If it is not, run `SetOption68 1` for the CT behavior and then reboot.
 
-Set the color temperature range to match the Zephyr firmware's mired range, which is 153 (fully cool) to 454 (fully warm) per the Zephyr [README.md](README.md):
+Set the color temperature range to match the Zephyr firmware's mired range, which is 153 (fully cool) to 500 (fully warm) per the Zephyr [README.md](README.md):
 
 ```text
-CTRange 153,454
+CTRange 153,500
 ```
 
 ## Step 5: Test over MQTT
 
-Publish these from any MQTT client (or the Tasmota console). Replace `KitchenLedStrip` if you changed the topic.
+Publish these from any MQTT client (or the Tasmota console). Replace `KitchenCombinedStrip` if you changed the topic.
 
 | Action | Topic | Payload |
 |---|---|---|
-| Power on | `cmnd/KitchenLedStrip/Power` | `ON` |
-| Power off | `cmnd/KitchenLedStrip/Power` | `OFF` |
-| Brightness 50 % | `cmnd/KitchenLedStrip/Dimmer` | `50` |
-| Warm white (454 mireds) | `cmnd/KitchenLedStrip/CT` | `454` |
-| Cool white (153 mireds) | `cmnd/KitchenLedStrip/CT` | `153` |
-| Read full state | `cmnd/KitchenLedStrip/Status` | `0` |
+| Power on | `cmnd/KitchenCombinedStrip/Power` | `ON` |
+| Power off | `cmnd/KitchenCombinedStrip/Power` | `OFF` |
+| Brightness 50 % | `cmnd/KitchenCombinedStrip/Dimmer` | `50` |
+| Warm white (500 mireds) | `cmnd/KitchenCombinedStrip/CT` | `500` |
+| Cool white (153 mireds) | `cmnd/KitchenCombinedStrip/CT` | `153` |
+| Read full state | `cmnd/KitchenCombinedStrip/Status` | `0` |
 
-Tasmota replies on `stat/KitchenLedStrip/RESULT` and `stat/KitchenLedStrip/POWER`.
+Tasmota replies on `stat/KitchenCombinedStrip/RESULT` and `stat/KitchenCombinedStrip/POWER`.
 
 Test order:
 1. Power on at low brightness first (for example `Dimmer 10`) and confirm the LED strip is steady, with no flicker.
