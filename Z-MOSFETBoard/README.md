@@ -140,10 +140,12 @@ After the device obtains an IP address (shown on the OLED), open
 [http://172.24.40.36/](http://172.24.40.36/) for the current installation.
 Use **HTTP, not HTTPS**; the server listens on TCP port 80 and requires no
 login. DHCP can change the address, so check the OLED if the saved URL stops
-working.  **Nanny Browsers** Many modern browser will automatically promote
-unsafe http to safe https;  if connections fail check your browser is not
-`protecting` you from the mean, mean world and change browser setting or
-broswer program as needed.
+working.
+
+**_Nanny Browsers_** Many modern browser will automatically promote unsafe http
+to safe https;  if connections fail check your browser is not _protecting_ you
+from the mean, mean world.  Change browser setting or broswer program as 
+needed.
 
 The simple black-and-white page uses text inputs, not sliders, and refreshes
 status every two seconds. It shows the IP address,
