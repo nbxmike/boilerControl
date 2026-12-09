@@ -16,6 +16,158 @@ const Strip_state_t Strip_startupState = {
     .colorTemp = STRIP_COLOR_TEMP_MAX,
 };
 
+static const char *const commandFormats[STRIP_COMMAND_TOPIC_COUNT] = {
+    "cmnd/%s/POWER", "cmnd/%s/SET", "cmnd/%s/brightness", "cmnd/%s/brightnessWithOnOff",
+    "cmnd/%s/colorTemp", "cmnd/%s/colorTempWithOnOff", "cmnd/%s/Backlog0", "cmnd/%s/STATE",
+    "lights/%s/set",
+};
+
+static const char *const canonicalCommands[STRIP_COMMAND_TOPIC_COUNT] = {
+    STRIP_COMMAND_PREFIX "POWER", STRIP_COMMAND_PREFIX "SET", STRIP_COMMAND_PREFIX "brightness",
+    STRIP_COMMAND_PREFIX "brightnessWithOnOff", STRIP_COMMAND_PREFIX "colorTemp",
+    STRIP_COMMAND_PREFIX "colorTempWithOnOff", STRIP_COMMAND_PREFIX "Backlog0", STRIP_COMMAND_PREFIX "STATE",
+    STRIP_HA_COMMAND,
+};
+
+static int formatTopic(char *destination, size_t capacity, const char *format, const char *root)
+{
+    int length = snprintf(destination, capacity, format, root);
+    return (length < 0 || (size_t)length >= capacity) ? -ENOSPC : 0;
+}
+
+bool Strip_validTopicRoot(const char *root)
+{
+    if (root == NULL)
+    {
+        return false;
+    }
+    size_t length = strlen(root);
+    if (length == 0 || length >= STRIP_TOPIC_ROOT_CAPACITY)
+    {
+        return false;
+    }
+    for (size_t i = 0; i < length; ++i)
+    {
+        char ch = root[i];
+        if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+              (ch >= '0' && ch <= '9') || ch == '_' || ch == '-'))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+int Strip_buildTopics(Strip_topics_t *topics, const char *root)
+{
+    if (topics == NULL || !Strip_validTopicRoot(root))
+    {
+        return -EINVAL;
+    }
+    size_t length = strlen(root);
+    Strip_topics_t candidate = { 0 };
+    memcpy(candidate.root, root, length + 1);
+    for (size_t i = 0; i < STRIP_COMMAND_TOPIC_COUNT; ++i)
+    {
+        if (formatTopic(candidate.commands[i], sizeof(candidate.commands[i]), commandFormats[i], root) < 0)
+        {
+            return -ENOSPC;
+        }
+    }
+    const char *const manualFormats[Strip_fieldCount] = {
+        "stat/%s/manuallyTriggeredPower", "stat/%s/manuallyTriggeredBrightness",
+        "stat/%s/manuallyTriggeredColorTemp",
+    };
+    for (size_t i = 0; i < Strip_fieldCount; ++i)
+    {
+        if (formatTopic(candidate.manual[i], sizeof(candidate.manual[i]), manualFormats[i], root) < 0)
+        {
+            return -ENOSPC;
+        }
+    }
+    if (formatTopic(candidate.power, sizeof(candidate.power), "stat/%s/POWER", root) < 0 ||
+        formatTopic(candidate.brightness, sizeof(candidate.brightness), "stat/%s/brightness", root) < 0 ||
+        formatTopic(candidate.colorTemp, sizeof(candidate.colorTemp), "stat/%s/colorTemp", root) < 0 ||
+        formatTopic(candidate.haState, sizeof(candidate.haState), "lights/%s/state", root) < 0 ||
+        formatTopic(candidate.discovery, sizeof(candidate.discovery), "homeassistant/light/%s/light/config", root) < 0 ||
+        formatTopic(candidate.result, sizeof(candidate.result), "stat/%s/RESULT", root) < 0 ||
+        formatTopic(candidate.telemetry, sizeof(candidate.telemetry), "tele/%s/STATE", root) < 0)
+    {
+        return -ENOSPC;
+    }
+    *topics = candidate;
+    return 0;
+}
+
+int Strip_parseWebLight(const char *text, Strip_state_t *state)
+{
+    Strip_state_t candidate = { 0 };
+    unsigned int values[2] = { 0 };
+    const unsigned int limits[2] = { STRIP_BRIGHTNESS_MAX, STRIP_COLOR_TEMP_MAX };
+    if (text == NULL || state == NULL)
+    {
+        return -EINVAL;
+    }
+    if (strncmp(text, "ON ", 3) == 0)
+    {
+        candidate.power = true;
+        text += 3;
+    }
+    else if (strncmp(text, "OFF ", 4) == 0)
+    {
+        text += 4;
+    }
+    else
+    {
+        return -EINVAL;
+    }
+    for (size_t i = 0; i < 2; ++i)
+    {
+        if (*text < '0' || *text > '9')
+        {
+            return -EINVAL;
+        }
+        do
+        {
+            unsigned int digit = (unsigned int)(*text - '0');
+            if (values[i] > (limits[i] - digit) / 10)
+            {
+                return -EINVAL;
+            }
+            values[i] = values[i] * 10 + digit;
+            ++text;
+        } while (*text >= '0' && *text <= '9');
+        if ((i == 0 && *text++ != ' ') || (i == 1 && *text != '\0'))
+        {
+            return -EINVAL;
+        }
+    }
+    if (values[0] < STRIP_BRIGHTNESS_MIN || values[1] < STRIP_COLOR_TEMP_MIN)
+    {
+        return -EINVAL;
+    }
+    candidate.brightness = (uint16_t)values[0];
+    candidate.colorTemp = (uint16_t)values[1];
+    *state = candidate;
+    return 0;
+}
+
+const char *Strip_canonicalCommand(const Strip_topics_t *topics, const char *topic)
+{
+    if (topics == NULL || topic == NULL)
+    {
+        return NULL;
+    }
+    for (size_t i = 0; i < STRIP_COMMAND_TOPIC_COUNT; ++i)
+    {
+        if (strcmp(topics->commands[i], topic) == 0)
+        {
+            return canonicalCommands[i];
+        }
+    }
+    return NULL;
+}
+
 /* Trim scalar commands and JSON string values without mutating the caller's source span. */
 static int scalarText(const char *source, /**< Borrowed scalar span. */
                       size_t length, /**< Number of bytes in the span. */

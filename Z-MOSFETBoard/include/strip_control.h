@@ -21,6 +21,9 @@
 #define STRIP_COLOR_TEMP_MAX 500 /* Warm-white endpoint used by the kitchen automations. */
 #define STRIP_MANUAL_CLEAR_MS 5000 /* Retained manual flags clear five seconds after the last command. */
 #define STRIP_COMMAND_CAPACITY 512 /* Maximum accepted command bytes, excluding terminator. */
+#define STRIP_TOPIC_ROOT_CAPACITY 41 /* Topic root plus NUL; ASCII letters, digits, underscore and hyphen. */
+#define STRIP_TOPIC_CAPACITY 128
+#define STRIP_COMMAND_TOPIC_COUNT 9
 
 typedef enum
 {
@@ -38,6 +41,25 @@ typedef struct
 } Strip_state_t;
 
 extern const Strip_state_t Strip_startupState; /**< Initial light settings applied on each boot. */
+
+typedef struct
+{
+    char root[STRIP_TOPIC_ROOT_CAPACITY];
+    char commands[STRIP_COMMAND_TOPIC_COUNT][STRIP_TOPIC_CAPACITY];
+    char manual[Strip_fieldCount][STRIP_TOPIC_CAPACITY];
+    char power[STRIP_TOPIC_CAPACITY];
+    char brightness[STRIP_TOPIC_CAPACITY];
+    char colorTemp[STRIP_TOPIC_CAPACITY];
+    char haState[STRIP_TOPIC_CAPACITY];
+    char discovery[STRIP_TOPIC_CAPACITY];
+    char result[STRIP_TOPIC_CAPACITY];
+    char telemetry[STRIP_TOPIC_CAPACITY];
+} Strip_topics_t;
+
+int Strip_buildTopics(Strip_topics_t *topics, const char *root);
+bool Strip_validTopicRoot(const char *root);
+const char *Strip_canonicalCommand(const Strip_topics_t *topics, const char *topic);
+int Strip_parseWebLight(const char *text, Strip_state_t *state);
 
 typedef struct
 {

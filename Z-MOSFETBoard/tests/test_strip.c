@@ -43,6 +43,53 @@ static void identityAndTopics(void)
     assert(strcmp(STRIP_HA_DISCOVERY, "homeassistant/light/KitchenCombinedStrip/light/config") == 0);
 }
 
+static void configurableTopicsAndWebInput(void)
+{
+    Strip_topics_t topics;
+    Strip_topics_t defaultTopics;
+    Strip_state_t state = initialState;
+    char longest[STRIP_TOPIC_ROOT_CAPACITY + 1];
+    memset(longest, 'A', sizeof(longest));
+    longest[STRIP_TOPIC_ROOT_CAPACITY - 1] = '\0';
+    assert(Strip_buildTopics(&topics, STRIP_TOPIC_ROOT) == 0);
+    assert(strcmp(topics.commands[0], STRIP_COMMAND_PREFIX "POWER") == 0);
+    assert(strcmp(topics.haState, STRIP_HA_STATE) == 0);
+    assert(strcmp(topics.discovery, STRIP_HA_DISCOVERY) == 0);
+    defaultTopics = topics;
+    assert(Strip_buildTopics(&topics, "Other_12-xy") == 0);
+    assert(strcmp(topics.commands[6], "cmnd/Other_12-xy/Backlog0") == 0);
+    assert(strcmp(topics.manual[Strip_temperatureField], "stat/Other_12-xy/manuallyTriggeredColorTemp") == 0);
+    assert(strcmp(topics.result, "stat/Other_12-xy/RESULT") == 0);
+    assert(strcmp(topics.telemetry, "tele/Other_12-xy/STATE") == 0);
+    assert(strcmp(topics.discovery, "homeassistant/light/Other_12-xy/light/config") == 0);
+    assert(strcmp(Strip_canonicalCommand(&topics, "cmnd/Other_12-xy/Backlog0"),
+                  STRIP_COMMAND_PREFIX "Backlog0") == 0);
+    for (size_t i = 0; i < STRIP_COMMAND_TOPIC_COUNT; ++i)
+    {
+        const char *canonical = Strip_canonicalCommand(&topics, topics.commands[i]);
+        assert(canonical != NULL && strcmp(canonical, defaultTopics.commands[i]) == 0);
+    }
+    assert(Strip_canonicalCommand(&topics, STRIP_COMMAND_PREFIX "POWER") == NULL);
+    assert(Strip_buildTopics(&topics, "") == -EINVAL);
+    assert(Strip_buildTopics(&topics, "bad/topic") == -EINVAL);
+    assert(Strip_buildTopics(&topics, "bad+#") == -EINVAL);
+    assert(Strip_buildTopics(&topics, "bad\"name") == -EINVAL);
+    assert(Strip_buildTopics(&topics, longest) == 0);
+    longest[STRIP_TOPIC_ROOT_CAPACITY - 1] = 'A';
+    longest[STRIP_TOPIC_ROOT_CAPACITY] = '\0';
+    assert(Strip_buildTopics(&topics, longest) == -EINVAL);
+    assert(Strip_parseWebLight("ON 254 153", &state) == 0);
+    assert(state.power && state.brightness == 254 && state.colorTemp == 153);
+    assert(Strip_parseWebLight("OFF 1 500", &state) == 0);
+    assert(!state.power && state.brightness == 1 && state.colorTemp == 500);
+    assert(Strip_parseWebLight("ON 0 500", &state) == -EINVAL);
+    assert(Strip_parseWebLight("ON 50 501", &state) == -EINVAL);
+    assert(Strip_parseWebLight("ON 999999999999999999999 300", &state) == -EINVAL);
+    assert(Strip_parseWebLight("ON 50 300 extra", &state) == -EINVAL);
+    assert(Strip_parseWebLight("TOGGLE 50 300", &state) == -EINVAL);
+    assert(!state.power && state.brightness == 1 && state.colorTemp == 500);
+}
+
 static void scalarCommands(void)
 {
     Strip_command_t command = parse(STRIP_COMMAND_PREFIX "POWER", " yes \n", 0); /**< Scalar result. */
@@ -254,6 +301,7 @@ int main(int argc, char **argv)
         return 0;
     }
     identityAndTopics();
+    configurableTopicsAndWebInput();
     scalarCommands();
     jsonCommands();
     automationCommands();

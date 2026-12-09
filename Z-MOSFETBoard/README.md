@@ -88,8 +88,8 @@ uses 1% PWM duty; adjust `STRIP_STATUS_LED_DUTY_PERCENT` or
 The firmware uses one LEDC timer and three distinct low-speed LEDC channels for
 the MOSFET outputs and status LED. The SH1106 framebuffer occupies 1024 bytes
 of RAM. GPIO21 and GPIO22 are not used by the MOSFET or status-LED assignments.
-The configured main stack, SNTP worker stack, system workqueue stack, and heap
-pool are 8 KiB, 4 KiB, 4 KiB, and 64 KiB respectively; network packet buffers
+The configured main stack, SNTP worker stack, HTTP server stack, system workqueue
+stack, and heap pool are 8 KiB, 4 KiB, 8 KiB, 4 KiB, and 64 KiB respectively; network packet buffers
 are statically sized in [prj.conf](prj.conf).
 
 ## Source map
@@ -100,6 +100,8 @@ are statically sized in [prj.conf](prj.conf).
   CCT state updates, and warm/cool duty-cycle calculation.
 - [src/strip_hardware.c](src/strip_hardware.c): LEDC PWM initialization and
   safe application of output states.
+- [src/strip_web.c](src/strip_web.c): trusted-LAN web status and light controls.
+- [src/topic_storage.c](src/topic_storage.c): flash-backed MQTT topic root.
 - [src/status_display.c](src/status_display.c): SH1106 framebuffer and status
   text rendering.
 - [app.overlay](app.overlay), [prj.conf](prj.conf), and
@@ -122,9 +124,40 @@ The OLED is optional at runtime: if it
 does not initialize or stops responding, the firmware logs the problem and
 continues without further display updates.
 
+## Web interface
+
+After the device obtains an IP address (shown on the OLED), open
+`http://<device-ip>/` on the same network. The page shows the IP address,
+netmask and router; resolved broker IP, port, MQTT connection and topic;
+light settings; UTC time; and the last NTP query result. Before the first
+query, NTP is shown as not queried. UTC is unavailable until synchronization;
+no local time zone is configured.
+
+Enter ON or OFF, brightness 1-254 and temperature 153-500 mireds, then select
+Apply. The response confirms completion or reports an error. Controls can be
+used while MQTT is offline, but retained broker state may remain stale until
+reconnection; the existing OFF-on-session-failure/reconnect behavior still
+applies.
+
+The topic field accepts 1-40 ASCII letters, digits, underscores or hyphens.
+Saving writes the root to flash and restarts the device; it persists across
+power loss. Startup light settings remain ON, 50/254, 500 mireds. The default
+root is `KitchenCombinedStrip`. Changing it affects all command, state, manual
+flag and discovery topics: existing Python automations and other clients must
+be updated. Retained messages under the previous root are not removed
+automatically; remove obsolete discovery and state messages explicitly if
+needed. Avoid using a root already assigned to another device.
+
+**Security:** HTTP has no login or encryption and is intended only for a
+trusted, isolated LAN. Anyone with network access can control the light and
+change its topic. Do not expose port 80 to the internet. A custom request
+header helps prevent ordinary cross-origin browser form submissions, but is
+not authentication.
+
 ## MQTT contract
 
-Topics use the device name `KitchenCombinedStrip` and are case-sensitive.
+Topics use the configurable root `KitchenCombinedStrip` by default and are
+case-sensitive. The examples below use this default root.
 The old `KitchenLedStrip` topics are no longer subscribed or published.
 When upgrading an existing installation, remove its obsolete retained
 `homeassistant/light/KitchenLedStrip/light/config` discovery message and update
