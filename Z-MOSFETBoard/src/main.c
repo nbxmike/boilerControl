@@ -57,12 +57,7 @@ static bool mqttReady; /**< MQTT connection and application setup are fully oper
 static bool statusDisplayReady; /**< OLED initialization succeeded and remains usable. */
 static int sessionError; /**< Callback error propagated to the main network loop. */
 static int64_t pingDeadlineMs; /**< Deadline for an outstanding keepalive response, or zero. */
-static Strip_state_t lightState = /**< Accepted target settings; PWM may still be fading towards them. */
-    {
-        .power = false,
-        .brightness = STRIP_BRIGHTNESS_DEFAULT,
-        .colorTemp = STRIP_COLOR_TEMP_MAX,
-    };
+static Strip_state_t lightState; /**< Accepted target settings; PWM may still be fading towards them. */
 static int64_t manualDeadlines[Strip_fieldCount]; /**< Per-field manual flag expiration, zero when inactive. */
 static const char *const manualTopics[Strip_fieldCount] = /**< Retained manual flag destinations. */
     {
@@ -658,8 +653,8 @@ static int resolveBroker(void)
     return 0;
 }
 
-/* A reconnect starts OFF, preserving brightness and temperature like the virtual device. */
-static int mqttSession(void)
+/* Only a session after a failure enforces the OFF reconnect baseline. */
+static int mqttSession(bool reconnect)
 {
     struct mqtt_utf8 username = mqttText(CONFIG_STRIP_MQTT_USERNAME); /**< Optional broker username. */
     struct mqtt_utf8 password = mqttText(CONFIG_STRIP_MQTT_PASSWORD); /**< Optional broker password. */
@@ -716,7 +711,7 @@ static int mqttSession(void)
     {
         result = waitFor(&mqttSubscribed);
     }
-    if (result == 0)
+    if ((result == 0) && reconnect)
     {
         /* Retained commands may arrive during subscribe; enforce the sample's OFF reconnect baseline. */
         lightState.power = false;
@@ -798,6 +793,7 @@ int main(void)
     int result = Strip_hardwareInit(); /**< Hardware initialization and later network-session result. */
     int64_t nextWifiMs = 0; /**< Next association attempt time. */
     int64_t nextMqttMs = 0; /**< Next broker connection attempt time. */
+    bool reconnect = false; /**< A failed session requires the existing OFF reconnect baseline. */
 
     if (result < 0)
     {
@@ -819,6 +815,13 @@ int main(void)
         LOG_ERR("No Wi-Fi station interface");
         return -ENODEV;
     }
+    lightState = Strip_startupState;
+    result = Strip_hardwareApply(&lightState);
+    if (result < 0)
+    {
+        LOG_ERR("Cannot apply startup light state: %d", result);
+        return result;
+    }
     net_mgmt_init_event_callback(&wifiCallback, wifiEvent,
                                  NET_EVENT_WIFI_CONNECT_RESULT | NET_EVENT_WIFI_DISCONNECT_RESULT);
     net_mgmt_add_event_callback(&wifiCallback);
@@ -839,7 +842,14 @@ int main(void)
         result = Strip_statusLedUpdate(nowMs, networkReady());
         if (result < 0)
         {
-            return result;
+            int ledError = result;
+            lightState.power = false;
+            result = Strip_hardwareApply(&lightState);
+            if (result < 0)
+            {
+                LOG_ERR("Failed to turn strip off after status LED failure: %d", result);
+            }
+            return ledError;
         }
         if ((atomic_get(&wifiConnected) == 0) && (nowMs >= nextWifiMs))
         {
@@ -848,7 +858,8 @@ int main(void)
         }
         if (networkReady() && (nowMs >= nextMqttMs))
         {
-            result = mqttSession();
+            result = mqttSession(reconnect);
+            reconnect = true;
             LOG_WRN("MQTT session ended: %d; turning strip off and retrying", result);
             lightState.power = false;
             result = Strip_hardwareApply(&lightState);

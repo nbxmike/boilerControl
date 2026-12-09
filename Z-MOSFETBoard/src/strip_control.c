@@ -10,6 +10,12 @@
 
 #define STRIP_SCALAR_CAPACITY 64 /* Maximum decoded scalar length including NUL. */
 
+const Strip_state_t Strip_startupState = {
+    .power = true,
+    .brightness = STRIP_BRIGHTNESS_DEFAULT,
+    .colorTemp = STRIP_COLOR_TEMP_MAX,
+};
+
 /* Trim scalar commands and JSON string values without mutating the caller's source span. */
 static int scalarText(const char *source, /**< Borrowed scalar span. */
                       size_t length, /**< Number of bytes in the span. */

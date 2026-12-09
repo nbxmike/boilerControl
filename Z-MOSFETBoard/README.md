@@ -19,12 +19,15 @@ The generic build target is `esp32_devkitc/esp32/procpu` (ESP32, not ESP32-S2 / 
 
 The COTS hardware utilizes NCE60H10K N-channel enhancement MOSFETs in TO-252 / DPAK packages.  These are 60V / 100 A MOSFETs with a RDSon of 4.5 mΩ if the drive is VGS = 10 V; however, the commercial assembly only supplies a VGS = 5V so the RDSon will be significantly higher and thus the current must be substantialy derated to perhaps 5A continous.
 
-At startup both active MOSFET outputs are made inactive. The firmware then
-associates with a 2.4 GHz Wi-Fi network, obtains an IPv4 address through DHCP,
+At startup both active MOSFET outputs are first made inactive for initialization.
+After initialization and configuration validation, the strip turns ON at
+brightness 50 out of 254 (approximately 20%) and 500 mireds (fully warm),
+before connecting to Wi-Fi or MQTT. The firmware then associates with a 2.4 GHz
+Wi-Fi network, obtains an IPv4 address through DHCP,
 resolves and connects to the configured MQTT broker, and subscribes to the
 command topics below. Accepted brightness and mired commands update the two
-LEDC PWM channels. Settings live in RAM only; after a reboot the output starts
-OFF with default brightness and color temperature.
+LEDC PWM channels. Settings live in RAM only; every reboot uses the same
+startup settings rather than restoring the previous state.
 
 ## Pin assignment and wiring status
 
@@ -56,7 +59,7 @@ Default PWM is active high at 1 kHz. Change `STRIP_PWM_PERIOD_NS` for frequency,
 polarity on unused outputs. Low-speed LEDC channel macros must remain distinct
 and within 0..7. Warm, cool, and the status LED share a timer and period.
 
-All outputs are initialized inactive before networking. A power-off command
+All outputs are initialized inactive before applying the startup state. A power-off command
 retains brightness/temperature but sets both duties to zero. Linear mired
 blending uses 153 mireds as fully cool and 500 as fully warm; the **sum** of
 warm/cool duties equals brightness/254 (apart from integer quantization).
@@ -222,9 +225,12 @@ The client ID is `CCTLedStrip`; the broker host, TCP port, and optional
 username/password come from `local.conf`. MQTT keepalive is 30 seconds.
 The OLED's MQTT indicator is local only; it is not an MQTT availability topic.
 
-At startup and reconnect, power resets OFF while stored brightness and
-temperature survive. Settings are RAM-only; a reboot restores OFF, brightness
-127 and 500 mireds.
+On reboot the strip starts ON at brightness 50/254 and 500 mireds, even before
+Wi-Fi or MQTT connects. The Tasmota-compatible `Dimmer` state reports this as
+20 percent; the native brightness state reports 50. The first successful MQTT
+connection preserves the current light state. On a subsequent session failure
+and reconnect, the strip turns OFF while its RAM brightness and temperature
+survive. A reboot resets all three settings to the startup values.
 
 Subscriptions request QoS 1; incoming QoS 0/1 is supported. QoS 1 is acknowledged
 after the complete payload is consumed. Commands must be **non-retained**;

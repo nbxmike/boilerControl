@@ -5,6 +5,7 @@
 #include <zephyr/drivers/pwm.h>
 #include <assert.h>
 #include <errno.h>
+#include <string.h>
 
 static uint32_t pulses[2];
 static unsigned int calls;
@@ -49,9 +50,18 @@ int pwm_set_dt(const struct pwm_dt_spec *spec, uint32_t period, uint32_t pulse)
 int main(void)
 {
     Strip_state_t state = { .power = true, .brightness = 254, .colorTemp = 500 };
+    char published[128];
 
     assert(Strip_hardwareInit() == 0);
     assert(pulses[0] == 0 && pulses[1] == 0);
+    assert(Strip_hardwareApply(&Strip_startupState) == 0);
+    assert(Strip_startupState.power && Strip_startupState.brightness == 50 && Strip_startupState.colorTemp == 500);
+    assert(pulses[0] == 196850 && pulses[1] == 0);
+    assert(Strip_formatTasmotaState(&Strip_startupState, published, sizeof(published)) == 0);
+    assert(strcmp(published, "{\"POWER\":\"ON\",\"Dimmer\":20,\"CT\":500}") == 0);
+    state.power = false;
+    assert(Strip_hardwareApply(&state) == 0);
+    state.power = true;
     assert(Strip_hardwareTransition(&state, 3000, 100) == 0);
     assert(pulses[0] == 0 && pulses[1] == 0);
     assert(Strip_hardwareUpdate(1600) == 0);

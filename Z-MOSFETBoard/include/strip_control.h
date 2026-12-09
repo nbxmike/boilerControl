@@ -16,7 +16,7 @@
 #define STRIP_TASMOTA_STATE "tele/" STRIP_TOPIC_ROOT "/STATE"
 #define STRIP_BRIGHTNESS_MIN 1 /* Lowest stored brightness, matching the sample. */
 #define STRIP_BRIGHTNESS_MAX 254 /* Full-scale brightness, matching the sample. */
-#define STRIP_BRIGHTNESS_DEFAULT 127 /* Initial stored brightness while powered off. */
+#define STRIP_BRIGHTNESS_DEFAULT 50 /* Startup brightness on the 1..254 scale. */
 #define STRIP_COLOR_TEMP_MIN 153 /* Cool-white endpoint in mireds. */
 #define STRIP_COLOR_TEMP_MAX 500 /* Warm-white endpoint used by the kitchen automations. */
 #define STRIP_MANUAL_CLEAR_MS 5000 /* Retained manual flags clear five seconds after the last command. */
@@ -36,6 +36,8 @@ typedef struct
     uint16_t brightness; /**< Stored brightness in the sample's 1..254 scale. */
     uint16_t colorTemp; /**< Stored color temperature in mireds, 153..500. */
 } Strip_state_t;
+
+extern const Strip_state_t Strip_startupState; /**< Initial light settings applied on each boot. */
 
 typedef struct
 {

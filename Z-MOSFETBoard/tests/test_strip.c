@@ -121,7 +121,7 @@ static void pwmMixing(void)
     state.colorTemp = STRIP_COLOR_TEMP_MAX;
     pulses = Strip_computePwm(&state, STRIP_PWM_PERIOD_NS);
     assert((pulses.warmNs == STRIP_PWM_PERIOD_NS) && (pulses.coolNs == 0));
-    state.brightness = STRIP_BRIGHTNESS_DEFAULT;
+    state.brightness = 127;
     state.colorTemp = 300;
     pulses = Strip_computePwm(&state, STRIP_PWM_PERIOD_NS);
     assert((pulses.warmNs == 211815) && (pulses.coolNs == 288185));
