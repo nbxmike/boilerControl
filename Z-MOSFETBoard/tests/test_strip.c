@@ -152,6 +152,71 @@ static void jsonCommands(void)
     (void)parse(STRIP_HA_COMMAND, "{\"effect\":\"unknown\"}", -ENOTSUP);
 }
 
+static void alexaTemperatureEndpoints(void)
+{
+    const struct
+    {
+        uint16_t input;
+        uint16_t expected;
+    } cases[] = {
+        { 153, 153 }, { 204, 204 }, { 205, 153 }, { 206, 153 }, { 207, 153 }, { 208, 208 },
+        { 300, 300 }, { 416, 416 }, { 417, 500 }, { 418, 500 }, { 419, 500 }, { 420, 420 }, { 500, 500 },
+    };
+    const struct
+    {
+        const char *topic;
+        const char *format;
+        bool power;
+    } formats[] = {
+        { STRIP_COMMAND_PREFIX "colorTemp", "%u", false },
+        { STRIP_COMMAND_PREFIX "colorTempWithOnOff", "%u", true },
+        { STRIP_COMMAND_PREFIX "Backlog0", "Fade2 1; Speed2 6; CT %u", true },
+        { STRIP_HA_COMMAND, "{\"color_temp\":%u}", false },
+        { STRIP_HA_COMMAND, "{\"color\":{\"temp\":%u}}", false },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+    {
+        for (size_t j = 0; j < sizeof(formats) / sizeof(formats[0]); ++j)
+        {
+            char payload[80];
+            char reported[128];
+            char expectedCt[32];
+            snprintf(payload, sizeof(payload), formats[j].format, cases[i].input);
+            Strip_command_t command = parse(formats[j].topic, payload, 0);
+            assert(command.state.colorTemp == cases[i].expected);
+            assert(command.state.power == formats[j].power);
+            assert(command.state.brightness == initialState.brightness);
+            assert(command.touched[Strip_temperatureField]);
+            assert(command.transitionMs == (j == 2 ? 3000U : 0U));
+            assert(Strip_formatTasmotaState(&command.state, reported, sizeof(reported)) == 0);
+            snprintf(expectedCt, sizeof(expectedCt), "\"CT\":%u}", cases[i].expected);
+            assert(strstr(reported, expectedCt) != NULL);
+        }
+    }
+    const char *const otherTopics[] = {
+        STRIP_COMMAND_PREFIX "POWER", STRIP_COMMAND_PREFIX "brightness", STRIP_COMMAND_PREFIX "STATE",
+    };
+    const char *const otherPayloads[] = { "ON", "100", "" };
+    for (size_t i = 0; i < 2; ++i)
+    {
+        Strip_state_t current = initialState;
+        current.colorTemp = i == 0 ? 206 : 418;
+        for (size_t j = 0; j < sizeof(otherTopics) / sizeof(otherTopics[0]); ++j)
+        {
+            char payload[8];
+            Strip_command_t command;
+            strcpy(payload, otherPayloads[j]);
+            assert(Strip_parseCommand(otherTopics[j], payload, strlen(payload), &current, &command) == 0);
+            assert(command.state.colorTemp == current.colorTemp);
+        }
+        char payload[32];
+        snprintf(payload, sizeof(payload), "ON 50 %u", current.colorTemp);
+        Strip_state_t webState;
+        assert(Strip_parseWebLight(payload, &webState) == 0);
+        assert(webState.colorTemp == current.colorTemp);
+    }
+}
+
 /* Exhaust all brightness/temperature pairs to prove the total duty never exceeds the requested brightness. */
 static void pwmMixing(void)
 {
@@ -304,6 +369,7 @@ int main(int argc, char **argv)
     configurableTopicsAndWebInput();
     scalarCommands();
     jsonCommands();
+    alexaTemperatureEndpoints();
     automationCommands();
     fadeFrames();
     pwmMixing();

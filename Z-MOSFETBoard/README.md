@@ -5,6 +5,8 @@ MOSFET switch board. It controls two low-side MOSFET outputs as warm- and
 cool-white channels, combines them with PWM for tunable-white lighting, and
 connects to Wi-Fi and an MQTT broker for control and reporting.
 An optional local SH1106 OLED reports network, MQTT, and lighting status.
+A built-in [web interface](#web-interface) provides live status, text-based light
+controls, and a persistent MQTT topic setting from a browser on the trusted LAN.
 
 The firmware originated within a collection of ESP32 projects and adopted the
 native MQTT command structure of the virtual light in
@@ -26,8 +28,9 @@ before connecting to Wi-Fi or MQTT. The firmware then associates with a 2.4 GHz
 Wi-Fi network, obtains an IPv4 address through DHCP,
 resolves and connects to the configured MQTT broker, and subscribes to the
 command topics below. Accepted brightness and mired commands update the two
-LEDC PWM channels. Settings live in RAM only; every reboot uses the same
-startup settings rather than restoring the previous state.
+LEDC PWM channels. Light settings live in RAM only; every reboot uses the same
+startup settings rather than restoring the previous state. The MQTT topic root
+is stored separately in flash and survives reboot.
 
 ## Pin assignment and wiring status
 
@@ -82,6 +85,8 @@ uses 1% PWM duty; adjust `STRIP_STATUS_LED_DUTY_PERCENT` or
 | OLED bus | I2C0, SDA GPIO21, SCL GPIO22 | SH1106 128x64 display |
 | Wi-Fi | ESP32 2.4 GHz station | Association and DHCPv4 |
 | MQTT transport | IPv4 TCP socket | Broker connection, subscriptions, publications, keepalive |
+| Web interface | HTTP/1.1, TCP port 80 | Browser status, light controls, and MQTT topic configuration |
+| Topic storage | NVS in `storage_partition` | Persistent MQTT topic root |
 | SNTP | Configured server name | UTC timestamps in published state |
 | UART0 / boot | GPIO1 TX, GPIO3 RX, GPIO0 boot strap | Serial programming and diagnostics, depending on board wiring |
 
@@ -91,6 +96,10 @@ of RAM. GPIO21 and GPIO22 are not used by the MOSFET or status-LED assignments.
 The configured main stack, SNTP worker stack, HTTP server stack, system workqueue
 stack, and heap pool are 8 KiB, 4 KiB, 8 KiB, 4 KiB, and 64 KiB respectively; network packet buffers
 are statically sized in [prj.conf](prj.conf).
+Both network contexts and shared TCP/UDP connection registrations are limited
+to eight, allowing HTTP clients alongside MQTT, DHCP, DNS and NTP. Network
+logging is enabled so HTTP failures and connection-pool exhaustion are visible
+on the serial console.
 
 ## Source map
 
@@ -127,19 +136,34 @@ continues without further display updates.
 ## Web interface
 
 After the device obtains an IP address (shown on the OLED), open
-`http://<device-ip>/` on the same network. The page shows the IP address,
+`http://<device-ip>/` on the same network, for example
+[http://172.24.40.36/](http://172.24.40.36/) for the current installation.
+Use **HTTP, not HTTPS**; the server listens on TCP port 80 and requires no
+login. DHCP can change the address, so check the OLED if the saved URL stops
+working.  **Nanny Browsers** Many modern browser will automatically promote
+unsafe http to safe https;  if connections fail check your browser is not
+`protecting` you from the mean, mean world and change browser setting or
+broswer program as needed.
+
+The simple black-and-white page uses text inputs, not sliders, and refreshes
+status every two seconds. It shows the IP address,
 netmask and router; resolved broker IP, port, MQTT connection and topic;
 light settings; UTC time; and the last NTP query result. Before the first
-query, NTP is shown as not queried. UTC is unavailable until synchronization;
-no local time zone is configured.
+query, NTP is shown as `Not queried`; subsequent results are `Reply` or
+`No reply`. UTC is unavailable until synchronization; no local time zone is
+configured. Failed time queries are retried after ten seconds, while successful
+synchronization is refreshed hourly. A later failed query does not discard an
+already synchronized clock.
 
 Enter ON or OFF, brightness 1-254 and temperature 153-500 mireds, then select
-Apply. The response confirms completion or reports an error. Controls can be
+**Apply**. Brightness uses the native MQTT scale, not a percentage; 153 mireds
+is fully cool and 500 is fully warm. The response confirms completion or reports
+an error. Controls can be
 used while MQTT is offline, but retained broker state may remain stale until
 reconnection. Wi-Fi/MQTT outages and reconnection do not change the light settings.
 
 The topic field accepts 1-40 ASCII letters, digits, underscores or hyphens.
-Saving writes the root to flash and restarts the device; it persists across
+Selecting **Save and restart** writes the root to flash and restarts the device; it persists across
 power loss. Startup light settings remain ON, 50/254, 500 mireds. The default
 root is `KitchenCombinedStrip`. Changing it affects all command, state, manual
 flag and discovery topics: existing Python automations and other clients must
@@ -162,6 +186,29 @@ When upgrading an existing installation, remove its obsolete retained
 `homeassistant/light/KitchenLedStrip/light/config` discovery message and update
 any other clients still using the old root. Do not run another device (including
 the previous Tasmota firmware) on the same MQTT root.
+
+### Alexa voice-system color-temperature exception
+
+As a concession to the Alexa voice system, whose presets do not reach the
+physical mired endpoints, incoming MQTT temperature commands use these special
+cases:
+
+| Received temperature (mireds, inclusive) | Accepted target |
+| --- | --- |
+| 205-207 (`206 +/-1`) | 153 mireds, fully cool |
+| 417-419 (`418 +/-1`) | 500 mireds, fully warm |
+
+This applies to native `colorTemp`/`colorTempWithOnOff`, Tasmota `Backlog0`
+`CT`, and JSON `color_temp` or nested `color.temp` commands, regardless of the
+sender or configured topic root. Mapping occurs after normal input validation
+and integer conversion; all other temperatures retain their existing behavior.
+This is endpoint snapping, not a rescaling of the intervening range.
+
+The accepted target drives the output (with any requested fade) and is reported
+by MQTT state, the OLED and the web interface. Power, brightness and fade
+semantics are unchanged. Commands that do not supply a temperature and STATE
+queries do not remap an existing setting. Direct web-interface temperature
+inputs remain literal and do not use this MQTT-only exception.
 
 ### Kitchen automation compatibility
 

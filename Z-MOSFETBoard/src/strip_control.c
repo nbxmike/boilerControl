@@ -670,6 +670,18 @@ int Strip_parseCommand(const char *topic, /**< MQTT command topic. */
     }
     if (result == 0)
     {
+        /* Alexa voice presets fall short of the physical color-temperature endpoints. */
+        if (candidate.touched[Strip_temperatureField])
+        {
+            if (candidate.state.colorTemp >= 205 && candidate.state.colorTemp <= 207)
+            {
+                candidate.state.colorTemp = STRIP_COLOR_TEMP_MIN;
+            }
+            else if (candidate.state.colorTemp >= 417 && candidate.state.colorTemp <= 419)
+            {
+                candidate.state.colorTemp = STRIP_COLOR_TEMP_MAX;
+            }
+        }
         *command = candidate;
     }
     return result;
