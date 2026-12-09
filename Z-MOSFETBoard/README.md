@@ -136,8 +136,7 @@ no local time zone is configured.
 Enter ON or OFF, brightness 1-254 and temperature 153-500 mireds, then select
 Apply. The response confirms completion or reports an error. Controls can be
 used while MQTT is offline, but retained broker state may remain stale until
-reconnection; the existing OFF-on-session-failure/reconnect behavior still
-applies.
+reconnection. Wi-Fi/MQTT outages and reconnection do not change the light settings.
 
 The topic field accepts 1-40 ASCII letters, digits, underscores or hyphens.
 Saving writes the root to flash and restarts the device; it persists across
@@ -191,7 +190,8 @@ unsupported entries reject the whole backlog and are logged. This is the subset
 required by the automations, not a full Tasmota command interpreter.
 Fades interpolate both PWM channels without blocking MQTT, manual-flag timers,
 or the display; a new command starts from the last applied PWM frame.
-Network-loss shutdown still cancels fades and turns the outputs OFF immediately.
+Network loss does not cancel fades; they continue to the accepted target while
+offline. Blocking network connection attempts can delay fade updates.
 
 At startup/reconnect, after each accepted command, and on a STATE request,
 the firmware publishes retained snapshots to both
@@ -261,9 +261,11 @@ The OLED's MQTT indicator is local only; it is not an MQTT availability topic.
 On reboot the strip starts ON at brightness 50/254 and 500 mireds, even before
 Wi-Fi or MQTT connects. The Tasmota-compatible `Dimmer` state reports this as
 20 percent; the native brightness state reports 50. The first successful MQTT
-connection preserves the current light state. On a subsequent session failure
-and reconnect, the strip turns OFF while its RAM brightness and temperature
-survive. A reboot resets all three settings to the startup values.
+connection, subsequent Wi-Fi/MQTT session failures, and reconnection preserve
+the current power, brightness and temperature. Reconnection republishes the
+current state; received commands still apply normally. Hardware faults retain
+their protective output shutdown. A reboot resets all three settings to the
+startup values.
 
 Subscriptions request QoS 1; incoming QoS 0/1 is supported. QoS 1 is acknowledged
 after the complete payload is consumed. Commands must be **non-retained**;
@@ -274,9 +276,8 @@ Invalid values are logged and rejected **atomically**.
 UTC comes from an independent SNTP worker. Before the first successful query,
 `time_utc` is explicitly `null`, never an invented 1970 timestamp; later state
 publications contain UTC. An SNTP failure is logged and retried without blocking
-MQTT/manual flags. The strip turns OFF on detected Wi-Fi/MQTT session failure
-and stays OFF on reconnect; retained broker state can be stale during outages.
-This is not an instantaneous hardware network-loss interlock.
+MQTT/manual flags. Wi-Fi/MQTT session failures do not change the light output;
+retained broker state can be stale during outages.
 
 MQTT uses plaintext TCP, including optional username/password. Use only a trusted,
 isolated LAN; TLS and provisioning are not implemented.

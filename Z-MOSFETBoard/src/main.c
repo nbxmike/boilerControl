@@ -686,6 +686,7 @@ static int serviceMqttCore(void)
     result = Strip_hardwareUpdate(k_uptime_get());
     if (result < 0)
     {
+        lightState.power = false;
         return result;
     }
     return clearExpiredFlags();
@@ -759,8 +760,7 @@ static int resolveBroker(void)
     return 0;
 }
 
-/* Only a session after a failure enforces the OFF reconnect baseline. */
-static int mqttSession(bool reconnect)
+static int mqttSession(void)
 {
     struct mqtt_utf8 username = mqttText(CONFIG_STRIP_MQTT_USERNAME); /**< Optional broker username. */
     struct mqtt_utf8 password = mqttText(CONFIG_STRIP_MQTT_PASSWORD); /**< Optional broker password. */
@@ -816,12 +816,6 @@ static int mqttSession(bool reconnect)
     if (result == 0)
     {
         result = waitFor(&mqttSubscribed);
-    }
-    if ((result == 0) && reconnect)
-    {
-        /* Retained commands may arrive during subscribe; enforce the sample's OFF reconnect baseline. */
-        lightState.power = false;
-        result = Strip_hardwareApply(&lightState);
     }
     if (result == 0)
     {
@@ -899,7 +893,6 @@ int main(void)
     int result = Strip_hardwareInit(); /**< Hardware initialization and later network-session result. */
     int64_t nextWifiMs = 0; /**< Next association attempt time. */
     int64_t nextMqttMs = 0; /**< Next broker connection attempt time. */
-    bool reconnect = false; /**< A failed session requires the existing OFF reconnect baseline. */
 
     if (result < 0)
     {
@@ -957,6 +950,15 @@ int main(void)
     for (;;)
     {
         const int64_t nowMs = k_uptime_get(); /**< Current reconnect time base. */
+        result = Strip_hardwareUpdate(nowMs);
+        if (result < 0)
+        {
+            lightState.power = false;
+            updateStatusDisplay();
+            updateWebStatus();
+            LOG_ERR("PWM fault latched; networking stopped until restart");
+            return result;
+        }
         result = processWebCommands();
         if (result < 0)
         {
@@ -984,16 +986,8 @@ int main(void)
         }
         if (networkReady() && (nowMs >= nextMqttMs))
         {
-            result = mqttSession(reconnect);
-            reconnect = true;
-            LOG_WRN("MQTT session ended: %d; turning strip off and retrying", result);
-            lightState.power = false;
-            result = Strip_hardwareApply(&lightState);
-            if (result < 0)
-            {
-                LOG_ERR("PWM fault latched; networking stopped until restart");
-                return result;
-            }
+            result = mqttSession();
+            LOG_WRN("MQTT session ended: %d; preserving light settings and retrying", result);
             memset(manualDeadlines, 0, sizeof(manualDeadlines));
             nextMqttMs = k_uptime_get() + retryMs;
         }
