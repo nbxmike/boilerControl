@@ -6,6 +6,38 @@ flash, no PSRAM. Control and MQTT behavior derive from Z-MOSFETBoard;
 the optional SH1106 display adapts Z-Valve's status and burn-in behavior.
 This is not firmware for an ESP32-S2/S3/C3 or a MOSFET X4 board.
 
+## Alignment with Z-MOSFETBoard
+
+Shared application features are aligned with Z-MOSFETBoard as of December 9,
+2026: the trusted-LAN web interface, flash-backed MQTT topic root, startup
+settings, outage behavior, Tasmota-compatible commands/replies, fades,
+MQTT-only Alexa temperature endpoint snapping, and OLED presentation.
+
+On each boot the bridge inputs are initialized low. After configuration and
+topic-storage validation, the fixture turns **ON at brightness 50/254 and
+500 mireds (fully warm)**, before connecting to Wi-Fi or MQTT. Settings live
+in RAM only; reboot does not restore the previous light settings. Wi-Fi,
+LAN, DNS and broker failures or reconnections **do not turn the fixture off
+or reset its settings**. Accepted fades continue while offline, although
+blocking DNS/connection attempts can delay fade frames and web command
+processing. Hardware PWM failures still attempt to disable both inputs and
+latch control off until restart.
+
+The two-wire differences are intentional: GPIO18/19, synchronized MCPWM,
+inverted trailing cool pulses, whole-percent duty resolution, and the 99%
+bootstrap-refresh cap are retained. The default topic/device identity remains
+`TwoWireCctLight` / `CCT2WireLights`. The MOSFET X4's GPIO23 status LED and
+unused-output GPIO setup are not copied: GPIO23/25/26 are reserved here for
+the future network interface. OLED refresh errors retain this project's
+five-second retry behavior.
+
+**Upgrade changes:** startup was previously OFF at stored brightness 127;
+network failures/reconnects previously forced OFF. The warm endpoint is now
+500 rather than 454 mireds, so intermediate mixes change too. Update clients
+that assume the old range; 454 remains accepted but is no longer fully warm.
+MQTT temperatures 205-207 now snap to 153 and 417-419 to 500. Web temperatures
+remain literal. Review these changes before deploying to a connected fixture.
+
 ## Wiring and safety
 
 | Resource | ESP32 pin / configuration |
@@ -67,7 +99,7 @@ drives wire B high for the cool share. Both IR2104 `IN` signals low therefore
 holds both strip wires at return and is the normal OFF state. The warm and
 cool times sum to the brightness-scaled active duty (subject to 1%
 quantization and the 99% bootstrap-refresh limit); 153 mired is all cool and
-454 mired is all warm. OFF retains brightness/temperature in RAM. This is
+500 mired is all warm. OFF retains brightness/temperature in RAM. This is
 electrical blending, not calibrated color or constant perceived brightness.
 PWM errors attempt to drive both bridge inputs low and stop networking.
 
@@ -81,16 +113,18 @@ contains the assigned GPIOs, MCPWM channels, period and polarity settings.
 ## MQTT
 
 The default topic root is `TwoWireCctLight` and client/device name is
-`CCT2WireLights`, distinct from Z-MOSFETBoard. For multiple units, change
-both `STRIP_TOPIC_ROOT` and `STRIP_DEVICE_NAME` in
-`include\strip_control.h` for each one.
+`CCT2WireLights`, distinct from Z-MOSFETBoard. The web interface can save a
+different topic root in flash and restart the device. All command, state,
+manual flag and discovery topics use that saved root. For multiple units,
+also assign a unique `STRIP_DEVICE_NAME` in `include\strip_control.h` before
+building, to avoid MQTT client and Home Assistant discovery identity collisions.
 
 | Subscribe, QoS 1 requested | Payload |
 | --- | --- |
 | `cmnd/TwoWireCctLight/POWER`, `cmnd/TwoWireCctLight/SET` | ON/OFF, TRUE/FALSE, YES/NO or 1/0, case-insensitive; SET is not JSON |
 | `cmnd/TwoWireCctLight/brightness` | Numeric text, truncated/clamped to 1..254 |
 | `cmnd/TwoWireCctLight/brightnessWithOnOff` | As brightness, also turns on |
-| `cmnd/TwoWireCctLight/colorTemp` | Numeric mired text, truncated/clamped to 153..454 |
+| `cmnd/TwoWireCctLight/colorTemp` | Numeric mired text, truncated/clamped to 153..500 |
 | `cmnd/TwoWireCctLight/colorTempWithOnOff` | As colorTemp, also turns on |
 | `lights/TwoWireCctLight/set` | JSON fields `state`, `brightness`, `color_temp`, or nested `color.temp` |
 
@@ -116,17 +150,90 @@ and `manuallyTriggeredColorTemp` flags turn ON for supplied fields, clear
 after five seconds, and are OFF at startup/reconnect; WithOnOff sets only
 its brightness or temperature flag. Retained Home Assistant JSON discovery
 is at `homeassistant/light/TwoWireCctLight/light/config`, scale 254.
-Power is reset OFF on startup, reconnect and detected session failure;
-brightness and temperature persist only until reboot (defaults 127, 454).
+Light settings survive reconnect and detected session failure, and persist
+only until reboot (startup ON, 50/254, 500 mireds).
 Broker retained state may be stale during an outage: this is not an
 instantaneous hardware interlock. MQTT is plaintext TCP; use a trusted
 isolated LAN, as TLS and provisioning are not implemented.
+
+### Automation commands and fades
+
+| Subscribe, QoS 1 requested | Payload |
+| --- | --- |
+| `cmnd/TwoWireCctLight/STATE` | Empty payload; publishes state without changing light settings or manual flags |
+| `cmnd/TwoWireCctLight/Backlog0` | Semicolon-separated `Power ON/OFF`, `Dimmer 0..100`, `CT 153..500`, optionally prefixed by `Fade2 0/1` and `Speed2 1..40` |
+
+`Dimmer` converts percentages to the native 1..254 scale with rounding.
+Nonzero `Dimmer` and `CT` turn the fixture on; `Dimmer 0` turns it off
+without discarding brightness. Backlog command words are case-insensitive.
+Each backlog is validated atomically as one combined target; invalid or
+unsupported entries reject the whole command. This is a Tasmota subset,
+not a general command interpreter.
+
+`Fade2` / `Speed2` apply to the next light command only. Speed is in
+0.5-second steps (default 1); without a fade prefix changes are immediate.
+The last light command's fade controls the whole combined transition:
+
+```text
+Fade2 1; Speed2 6; Dimmer 15; Fade2 1; Speed2 6; CT 500
+```
+
+Fades are non-blocking, proceed in representable 1% MCPWM steps, and retain
+the bootstrap-refresh interval. A new command starts from the last applied
+frame; an immediate web command cancels the previous fade. Mixing preserves
+the interpolated total duty, including at the one-step minimum brightness.
+Publications and displays report the accepted target, not intermediate frames.
+
+At startup/reconnect, after accepted commands and on STATE queries, retained
+`stat/TwoWireCctLight/RESULT` and `tele/TwoWireCctLight/STATE` also publish:
+
+```json
+{"POWER":"ON","Dimmer":15,"CT":500}
+```
+
+For compatibility with upstream's Alexa presets, MQTT temperatures 205-207
+map to fully cool (153) and 417-419 to fully warm (500), after validation and
+integer conversion. This applies to scalar, JSON and Backlog0 CT inputs.
+Commands without temperature and STATE queries do not remap an existing setting.
+
+## Web interface
+
+Once DHCP supplies an address, open `http://<device-ip>/` on the trusted LAN;
+use HTTP, not HTTPS. The optional OLED shows the address. The black-and-white
+page refreshes every two seconds and shows IP/netmask/router, resolved broker
+IP/port and connection state, current topic root, target light settings,
+UTC and the last NTP query result (`Not queried`, `Reply`, or `No reply`).
+Failed time queries retry after ten seconds; successful synchronization
+refreshes hourly. Later failures do not discard an already synchronized clock.
+
+Enter ON/OFF, brightness 1..254 and temperature 153..500 mireds, then select
+**Apply**. These temperature inputs are literal, without MQTT endpoint snapping.
+The page confirms command completion or reports an error. Light controls
+work when MQTT is offline, provided the device is reachable over Wi-Fi;
+broker retained state is refreshed on reconnect.
+
+The topic field accepts 1..40 ASCII letters, digits, underscores or hyphens.
+**Save and restart** writes and verifies the root in NVS flash storage before
+restarting. It survives power loss; light settings still use boot defaults.
+Changing it changes all MQTT topics: update automations and remove obsolete
+retained discovery/state messages yourself. Do not reuse another device's root.
+Topic-storage initialization errors are logged and prevent startup illumination.
+
+**Security:** HTTP has no login or encryption. Anyone on the network can
+control the light or change its topic. Use a trusted, isolated LAN and never
+expose port 80 to the internet. A custom request header helps prevent ordinary
+cross-origin browser form submissions, but is not authentication.
+
+The HTTP server permits one active client and uses an 8 KiB stack.
+Network contexts and shared TCP/UDP connection registrations are both set
+to eight, leaving room for HTTP alongside MQTT, DHCP, DNS and SNTP. Network
+logging exposes connection exhaustion and HTTP failures on the serial console.
 
 ## Display
 
 The optional SH1106 displays IPv4 or `down`, MQTT Up/Down, ON/OFF and
 brightness, then mireds. MQTT is Up only after subscriptions and setup.
-It redraws on changes or every minute; as in Z-Valve and Z-MOSFETBoard,
+It redraws on changes or every 15 seconds; as in Z-Valve and Z-MOSFETBoard,
 each redraw shifts the text right by one character to reduce burn-in,
 returning to the left before the longest line would be clipped.
 Display setup failure is logged and control continues; refresh failures are
@@ -217,14 +324,36 @@ ctest --test-dir build-tests --output-on-failure
 ```
 
 Tests compile the portable control code with the actual Zephyr JSON parser
-and exercise commands, atomic validation and all brightness/temperature
-pairs, including the 1% non-overlapping PWM duty quantization. They require a
+and exercise native/JSON/automation commands, web input validation, configurable
+topic routing, Alexa endpoint snapping, atomic validation and all 88,392
+brightness/temperature pairs, including 1% non-overlapping PWM duty quantization.
+Mocked-driver tests cover H-bridge startup, fade interruption, update ordering,
+the bootstrap limit and latched PWM faults, plus OLED refresh and text drift.
+They require a
 host GCC, CMake, Ninja and Zephyr source. The default source location is
 `..\zephyr`; for another location set the `ZEPHYR_BASE` environment variable
 before configuring, or pass `-DZEPHYR_BASE=C:\path\to\zephyr` to CMake.
 When changing the location in an existing test build, pass the CMake option
-to update its cached value. The tests do not test physical hardware, Wi-Fi,
-MQTT, or OLED operation.
+to update its cached value. The tests do not test physical hardware, flash persistence across power loss,
+live HTTP/Wi-Fi/MQTT, or OLED operation.
 `src\main.c` owns network/MQTT/SNTP and state; `strip_control.c` parses and
 mixes; `strip_hardware.c` applies PWM; `status_display.c` renders the OLED.
+`strip_web.c` serves HTTP status/controls and `topic_storage.c` stores the topic root.
 `app.overlay`, `prj.conf` and `Kconfig` define board and configuration.
+
+### Device acceptance checks
+
+With the strip disconnected, verify startup and fade waveforms at both IN pins
+and switch nodes, including OFF, polarity reversal, minimum/maximum brightness
+and the bootstrap-refresh interval. Then, on the intended device and trusted LAN:
+
+1. Reboot: confirm ON, brightness 50, 500 mireds without waiting for MQTT.
+2. Set a different light state, stop the broker, and confirm the light stays
+   steady; use the web page to change it while the broker is unavailable.
+3. Disconnect/reconnect the LAN or Wi-Fi and confirm settings are retained.
+   Start a fade before disconnecting and confirm it reaches its accepted target.
+4. Restore the broker and verify native/JSON and RESULT/STATE snapshots match
+   the latest target, manual flags reset OFF, and STATE does not alter outputs.
+5. Save a unique topic root in the web page; verify restart, new subscriptions,
+   discovery and persistence after power cycling. Light settings should reset
+   to boot defaults, not the pre-reboot state.

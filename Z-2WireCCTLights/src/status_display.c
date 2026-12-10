@@ -13,7 +13,7 @@
 #define STRIP_DISPLAY_FONT_HEIGHT 7
 #define STRIP_DISPLAY_LINE_COUNT 4
 #define STRIP_DISPLAY_LINE_SPACING 16
-#define STRIP_DISPLAY_REFRESH_MS 60000
+#define STRIP_DISPLAY_REFRESH_MS 15000
 #define STRIP_DISPLAY_WIDTH 128
 #define STRIP_DISPLAY_CHARACTER_ADVANCE (STRIP_DISPLAY_FONT_WIDTH + 1)
 
@@ -145,13 +145,13 @@ int Strip_statusDisplayUpdate(const Strip_display_state_t *state)
     {
         return -ENOSPC;
     }
-    result = snprintf(applicationLine, sizeof(applicationLine), "%s Brt:%03u", state->power ? "ON" : "OFF",
+    result = snprintf(applicationLine, sizeof(applicationLine), "%s Brt:%u", state->power ? "ON" : "OFF",
                       (unsigned int)state->brightness);
     if ((result < 0) || ((size_t)result >= sizeof(applicationLine)))
     {
         return -ENOSPC;
     }
-    result = snprintf(temperatureLine, sizeof(temperatureLine), "Mir:%04u", (unsigned int)state->mireds);
+    result = snprintf(temperatureLine, sizeof(temperatureLine), "Mir:%u", (unsigned int)state->mireds);
     if ((result < 0) || ((size_t)result >= sizeof(temperatureLine)))
     {
         return -ENOSPC;

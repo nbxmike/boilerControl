@@ -1,6 +1,8 @@
 #include "strip_control.h"
 #include "strip_hardware.h"
 #include "status_display.h"
+#include "strip_web.h"
+#include "topic_storage.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -20,14 +22,11 @@
 LOG_MODULE_REGISTER(cct_led_strip, LOG_LEVEL_INF);
 
 #define STRIP_MQTT_BUFFER_SIZE 1024 /* MQTT encode/decode storage including topic and packet overhead. */
-#define STRIP_TOPIC_CAPACITY 128 /* Maximum supported incoming topic bytes including NUL. */
 #define STRIP_STATE_CAPACITY 384 /* JSON state publication capacity. */
 #define STRIP_TIME_CAPACITY 32 /* Quoted ISO-8601 UTC timestamp capacity. */
 #define STRIP_TIME_STACK_SIZE 4096 /* Independent SNTP worker stack bytes. */
 #define STRIP_TIME_THREAD_PRIORITY 8 /* Lower priority than command processing. */
 #define STRIP_SUBSCRIPTION_ID 1 /* Packet identifier for the command subscription request. */
-#define STRIP_STRINGIFY_INNER(value) #value /* Expand a numeric configuration into protocol text. */
-#define STRIP_STRINGIFY(value) STRIP_STRINGIFY_INNER(value) /* Expand the macro before stringifying. */
 
 static const int retryMs = 5000; /**< Wi-Fi and MQTT reconnect backoff in milliseconds. */
 static const int pollMs = 50; /**< Maximum healthy-session delay before servicing manual flags. */
@@ -48,6 +47,9 @@ static struct net_mgmt_event_callback wifiCallback; /**< Wi-Fi link-event callba
 static atomic_t wifiConnected; /**< Link association status shared with callback and time worker. */
 static struct mqtt_client mqttClient; /**< MQTT session owned exclusively by the main thread. */
 static struct sockaddr_in brokerAddress; /**< Resolved IPv4 address and TCP port. */
+static bool brokerResolved;
+static Strip_topics_t stripTopics;
+static char discoveryPayload[1024];
 static uint8_t mqttRx[STRIP_MQTT_BUFFER_SIZE]; /**< MQTT packet receive storage. */
 static uint8_t mqttTx[STRIP_MQTT_BUFFER_SIZE]; /**< MQTT packet transmit storage. */
 static bool mqttConnected; /**< Broker has accepted the current MQTT session. */
@@ -57,49 +59,20 @@ static bool statusDisplayReady; /**< OLED initialization succeeded. */
 static int64_t nextDisplayRetryMs;
 static int sessionError; /**< Callback error propagated to the main network loop. */
 static int64_t pingDeadlineMs; /**< Deadline for an outstanding keepalive response, or zero. */
-static Strip_state_t lightState = /**< Last settings actually applied to the PWM hardware. */
+static Strip_state_t lightState = /**< Accepted target settings; PWM may still be fading towards them. */
     {
         .power = false,
         .brightness = STRIP_BRIGHTNESS_DEFAULT,
         .colorTemp = STRIP_COLOR_TEMP_MAX,
     };
 static int64_t manualDeadlines[Strip_fieldCount]; /**< Per-field manual flag expiration, zero when inactive. */
-static const char *const manualTopics[Strip_fieldCount] = /**< Retained manual flag destinations. */
-    {
-        STRIP_STATE_PREFIX "manuallyTriggeredPower",
-        STRIP_STATE_PREFIX "manuallyTriggeredBrightness",
-        STRIP_STATE_PREFIX "manuallyTriggeredColorTemp",
-    };
-static const char *const commandTopics[] = /**< Exact command topics requested from the broker. */
-    {
-        STRIP_COMMAND_PREFIX "POWER",
-        STRIP_COMMAND_PREFIX "SET",
-        STRIP_COMMAND_PREFIX "brightness",
-        STRIP_COMMAND_PREFIX "brightnessWithOnOff",
-        STRIP_COMMAND_PREFIX "colorTemp",
-        STRIP_COMMAND_PREFIX "colorTempWithOnOff",
-        STRIP_HA_COMMAND,
-    };
-// clang-format off
-static const char discoveryPayload[] = /**< Retained Home Assistant discovery with sample-compatible topics. */
-    "{\"name\":\"" STRIP_DEVICE_NAME "\","
-    "\"unique_id\":\"esp32_" STRIP_DEVICE_NAME "_01\","
-    "\"schema\":\"json\","
-    "\"command_topic\":\"" STRIP_HA_COMMAND "\","
-    "\"state_topic\":\"" STRIP_HA_STATE "\","
-    "\"brightness\":true,\"brightness_scale\":" STRIP_STRINGIFY(STRIP_BRIGHTNESS_MAX) ","
-    "\"color_temp\":true,\"min_mireds\":" STRIP_STRINGIFY(STRIP_COLOR_TEMP_MIN) ","
-    "\"max_mireds\":" STRIP_STRINGIFY(STRIP_COLOR_TEMP_MAX) ","
-    "\"supported_color_modes\":[\"color_temp\"],"
-    "\"device\":{\"identifiers\":[\"" STRIP_DEVICE_NAME "_id\"],"
-    "\"name\":\"" STRIP_DEVICE_NAME "\",\"model\":\"ESP32 2-wire CCT\","
-    "\"manufacturer\":\"Custom\"}}";
-// clang-format on
 
 K_MUTEX_DEFINE(clockMutex); /**< Protects the coherent UTC/uptime anchor shared with the time worker. */
 static uint64_t utcAnchorSeconds; /**< SNTP UTC seconds at the most recent successful query. */
 static int64_t utcAnchorUptimeMs; /**< Local monotonic time corresponding to the UTC anchor. */
 static bool utcSynchronized; /**< A valid wall clock has been obtained; never fabricate epoch timestamps. */
+static int ntpResult;
+static int timestampJson(char *destination, size_t capacity);
 
 static bool networkReady(void)
 {
@@ -206,18 +179,99 @@ static void timeWorker(void *unused1, /**< Unused Zephyr thread argument. */
                 utcAnchorSeconds = sample.seconds;
                 utcAnchorUptimeMs = k_uptime_get();
                 utcSynchronized = true;
+                ntpResult = 1;
                 k_mutex_unlock(&clockMutex);
                 delayMs = sntpRefreshMs;
                 LOG_INF("UTC synchronized");
             }
             else
             {
+                k_mutex_lock(&clockMutex, K_FOREVER);
+                ntpResult = 2;
+                k_mutex_unlock(&clockMutex);
                 LOG_WRN("SNTP failed: %d; time_utc remains null until first synchronization",
                         (result == 0) ? -EINVAL : result);
             }
         }
         k_sleep(K_MSEC(delayMs));
     }
+}
+
+static int initTopics(void)
+{
+    char root[STRIP_TOPIC_ROOT_CAPACITY];
+    int result = Strip_topicStorageInit(root);
+    if (result < 0)
+    {
+        LOG_ERR("Cannot load MQTT topic from flash: %d", result);
+        return result;
+    }
+    result = Strip_buildTopics(&stripTopics, root);
+    if (result < 0)
+    {
+        return result;
+    }
+    int length = snprintf(discoveryPayload, sizeof(discoveryPayload),
+                          "{\"name\":\"" STRIP_DEVICE_NAME "\","
+                          "\"unique_id\":\"esp32_" STRIP_DEVICE_NAME "_01\",\"schema\":\"json\","
+                          "\"command_topic\":\"%s\",\"state_topic\":\"%s\","
+                          "\"brightness\":true,\"brightness_scale\":%u,"
+                          "\"color_temp\":true,\"min_mireds\":%u,\"max_mireds\":%u,"
+                          "\"supported_color_modes\":[\"color_temp\"],"
+                          "\"device\":{\"identifiers\":[\"" STRIP_DEVICE_NAME "_id\"],"
+                          "\"name\":\"" STRIP_DEVICE_NAME "\",\"model\":\"ESP32 2-wire CCT\","
+                          "\"manufacturer\":\"Custom\"}}",
+                          stripTopics.commands[STRIP_COMMAND_TOPIC_COUNT - 1], stripTopics.haState,
+                          STRIP_BRIGHTNESS_MAX, STRIP_COLOR_TEMP_MIN, STRIP_COLOR_TEMP_MAX);
+    return (length < 0 || (size_t)length >= sizeof(discoveryPayload)) ? -ENOSPC : 0;
+}
+
+static void updateWebStatus(void)
+{
+    Strip_web_status_t status = { 0 };
+    const struct in_addr *address = NULL;
+    struct in_addr mask = { 0 };
+    struct in_addr gateway = { 0 };
+    int result;
+    memcpy(status.ip, "Unavailable", sizeof("Unavailable"));
+    memcpy(status.mask, "Unavailable", sizeof("Unavailable"));
+    memcpy(status.gateway, "Unavailable", sizeof("Unavailable"));
+    memcpy(status.broker, "Unavailable", sizeof("Unavailable"));
+    if (networkReady())
+    {
+        address = net_if_ipv4_get_global_addr(wifiInterface, NET_ADDR_PREFERRED);
+        if (address != NULL)
+        {
+            mask = net_if_ipv4_get_netmask_by_addr(wifiInterface, address);
+            gateway = net_if_ipv4_get_gw(wifiInterface);
+            if (net_addr_ntop(AF_INET, address, status.ip, sizeof(status.ip)) == NULL ||
+                (!net_ipv4_is_addr_unspecified(&mask) &&
+                 net_addr_ntop(AF_INET, &mask, status.mask, sizeof(status.mask)) == NULL) ||
+                (!net_ipv4_is_addr_unspecified(&gateway) &&
+                 net_addr_ntop(AF_INET, &gateway, status.gateway, sizeof(status.gateway)) == NULL))
+            {
+                LOG_WRN("Unable to format network addresses for web status");
+            }
+        }
+    }
+    if (brokerResolved && net_addr_ntop(AF_INET, &brokerAddress.sin_addr, status.broker, sizeof(status.broker)) == NULL)
+    {
+        LOG_WRN("Unable to format broker address for web status");
+    }
+    memcpy(status.root, stripTopics.root, sizeof(status.root));
+    status.port = CONFIG_STRIP_MQTT_PORT;
+    status.mqttUp = networkReady() && mqttReady && mqttConnected && mqttSubscribed && sessionError == 0;
+    status.light = lightState;
+    result = timestampJson(status.utcJson, sizeof(status.utcJson));
+    if (result < 0)
+    {
+        LOG_ERR("Cannot format UTC for web status: %d", result);
+        memcpy(status.utcJson, "null", sizeof("null"));
+    }
+    k_mutex_lock(&clockMutex, K_FOREVER);
+    status.ntpResult = ntpResult;
+    k_mutex_unlock(&clockMutex);
+    Strip_webSetStatus(&status);
 }
 
 K_THREAD_DEFINE(timeThread, STRIP_TIME_STACK_SIZE, timeWorker, NULL, NULL, NULL, STRIP_TIME_THREAD_PRIORITY, 0,
@@ -276,7 +330,7 @@ static int publishText(const char *topic, /**< Retained publication topic. */
     return mqtt_publish(&mqttClient, &publication);
 }
 
-/* Publish all four sample state representations after every accepted command, including repeated values. */
+/* Publish target settings once per command, not intermediate fade frames that look like manual changes. */
 static int publishState(void)
 {
     char number[STRIP_TIME_CAPACITY]; /**< Decimal brightness or mired text. */
@@ -288,7 +342,7 @@ static int publishState(void)
 
     if (result == 0)
     {
-        result = publishText(STRIP_STATE_PREFIX "POWER", power);
+        result = publishText(stripTopics.power, power);
     }
     length = snprintf(number, sizeof(number), "%u", lightState.brightness);
     if ((length < 0) || ((size_t)length >= sizeof(number)))
@@ -297,7 +351,7 @@ static int publishState(void)
     }
     if (result == 0)
     {
-        result = publishText(STRIP_STATE_PREFIX "brightness", number);
+        result = publishText(stripTopics.brightness, number);
     }
     length = snprintf(number, sizeof(number), "%u", lightState.colorTemp);
     if ((length < 0) || ((size_t)length >= sizeof(number)))
@@ -306,7 +360,7 @@ static int publishState(void)
     }
     if (result == 0)
     {
-        result = publishText(STRIP_STATE_PREFIX "colorTemp", number);
+        result = publishText(stripTopics.colorTemp, number);
     }
     length = snprintf(json, sizeof(json),
                       "{\"device\":\"" STRIP_DEVICE_NAME "\",\"state\":\"%s\",\"brightness\":%u,"
@@ -318,7 +372,19 @@ static int publishState(void)
     }
     if (result == 0)
     {
-        result = publishText(STRIP_HA_STATE, json);
+        result = publishText(stripTopics.haState, json);
+    }
+    if (result == 0)
+    {
+        result = Strip_formatTasmotaState(&lightState, json, sizeof(json));
+    }
+    if (result == 0)
+    {
+        result = publishText(stripTopics.result, json);
+    }
+    if (result == 0)
+    {
+        result = publishText(stripTopics.telemetry, json);
     }
     return result;
 }
@@ -331,12 +397,58 @@ static int clearExpiredFlags(void)
     {
         if ((manualDeadlines[i] != 0) && (nowMs >= manualDeadlines[i]))
         {
-            int result = publishText(manualTopics[i], "OFF"); /**< Retained flag clear result. */
+            int result = publishText(stripTopics.manual[i], "OFF"); /**< Retained flag clear result. */
             if (result < 0)
             {
                 return result;
             }
             manualDeadlines[i] = 0;
+        }
+    }
+    return 0;
+}
+
+static int processWebCommands(void)
+{
+    Strip_web_command_t command;
+    while (Strip_webTakeCommand(&command))
+    {
+        Strip_state_t previous = lightState;
+        int result = Strip_hardwareApply(&command.state);
+        if (result == 0)
+        {
+            lightState = command.state;
+            if (mqttReady)
+            {
+                bool changed[Strip_fieldCount] = {
+                    previous.power != lightState.power,
+                    previous.brightness != lightState.brightness,
+                    previous.colorTemp != lightState.colorTemp,
+                };
+                for (size_t i = 0; i < Strip_fieldCount && result == 0; ++i)
+                {
+                    if (changed[i])
+                    {
+                        manualDeadlines[i] = k_uptime_get() + STRIP_MANUAL_CLEAR_MS;
+                        result = publishText(stripTopics.manual[i], "ON");
+                    }
+                }
+                if (result == 0)
+                {
+                    result = publishState();
+                }
+            }
+        }
+        else
+        {
+            lightState.power = false;
+        }
+        updateWebStatus();
+        Strip_webCompleteCommand(command.id, result);
+        if (result < 0)
+        {
+            LOG_ERR("Web light command failed: %d", result);
+            return result;
         }
     }
     return 0;
@@ -416,14 +528,24 @@ static void receiveCommand(const struct mqtt_publish_param *publication) /**< In
     {
         LOG_WRN("Retained command replay on %s; do not retain command topics", topic);
     }
-    result = Strip_parseCommand(topic, payload, publication->message.payload.len, &lightState, &command);
+    const char *canonical = Strip_canonicalCommand(&stripTopics, topic);
+    result = canonical == NULL ? -EINVAL :
+             Strip_parseCommand(canonical, payload, publication->message.payload.len, &lightState, &command);
     if (result < 0)
     {
         LOG_WRN("Rejected invalid/unsupported command on %s: %d", topic, result);
     }
+    else if (command.stateRequest)
+    {
+        sessionError = publishState();
+        if (sessionError < 0)
+        {
+            return;
+        }
+    }
     else
     {
-        result = Strip_hardwareApply(&command.state);
+        result = Strip_hardwareTransition(&command.state, command.transitionMs, k_uptime_get());
         if (result < 0)
         {
             lightState.power = false;
@@ -436,7 +558,7 @@ static void receiveCommand(const struct mqtt_publish_param *publication) /**< In
             if (command.touched[i])
             {
                 manualDeadlines[i] = k_uptime_get() + STRIP_MANUAL_CLEAR_MS;
-                result = publishText(manualTopics[i], "ON");
+                result = publishText(stripTopics.manual[i], "ON");
                 if (result < 0)
                 {
                     sessionError = result;
@@ -484,12 +606,12 @@ static void mqttEvent(struct mqtt_client *client, /**< MQTT callback source. */
         break;
     case MQTT_EVT_SUBACK:
         if ((event->param.suback.message_id != STRIP_SUBSCRIPTION_ID) ||
-            (event->param.suback.return_codes.len != ARRAY_SIZE(commandTopics)))
+            (event->param.suback.return_codes.len != STRIP_COMMAND_TOPIC_COUNT))
         {
             sessionError = -EACCES;
             break;
         }
-        for (size_t i = 0; i < ARRAY_SIZE(commandTopics); ++i) /**< Subscription return-code index. */
+        for (size_t i = 0; i < STRIP_COMMAND_TOPIC_COUNT; ++i) /**< Subscription return-code index. */
         {
             if (event->param.suback.return_codes.data[i] > MQTT_SUBACK_SUCCESS_QoS_1)
             {
@@ -566,6 +688,12 @@ static int serviceMqttCore(void)
             pingDeadlineMs = k_uptime_get() + handshakeMs;
         }
     }
+    result = Strip_hardwareUpdate(k_uptime_get());
+    if (result < 0)
+    {
+        lightState.power = false;
+        return result;
+    }
     return clearExpiredFlags();
 }
 
@@ -573,6 +701,10 @@ static int serviceMqtt(void)
 {
     int result = serviceMqttCore(); /**< MQTT progress or failure status. */
 
+    if (result == 0 && mqttReady)
+    {
+        result = processWebCommands();
+    }
     if (result < 0)
     {
         mqttReady = false;
@@ -580,6 +712,7 @@ static int serviceMqtt(void)
         mqttSubscribed = false;
     }
     updateStatusDisplay();
+    updateWebStatus();
     return result;
 }
 
@@ -627,16 +760,16 @@ static int resolveBroker(void)
     }
     memcpy(&brokerAddress, addresses->ai_addr, sizeof(brokerAddress));
     brokerAddress.sin_port = htons(CONFIG_STRIP_MQTT_PORT);
+    brokerResolved = true;
     zsock_freeaddrinfo(addresses);
     return 0;
 }
 
-/* A reconnect starts OFF, preserving brightness and temperature like the virtual device. */
 static int mqttSession(void)
 {
     struct mqtt_utf8 username = mqttText(CONFIG_STRIP_MQTT_USERNAME); /**< Optional broker username. */
     struct mqtt_utf8 password = mqttText(CONFIG_STRIP_MQTT_PASSWORD); /**< Optional broker password. */
-    struct mqtt_topic topics[ARRAY_SIZE(commandTopics)] = { 0 }; /**< Root-exact wildcard subscriptions at QoS 1. */
+    struct mqtt_topic topics[STRIP_COMMAND_TOPIC_COUNT] = { 0 }; /**< Root-exact subscriptions at QoS 1. */
     struct mqtt_subscription_list subscriptions = { 0 }; /**< Single acknowledged subscription request. */
     int result = 0; /**< Session initialization/progress status. */
 
@@ -673,9 +806,9 @@ static int mqttSession(void)
         return result;
     }
     result = waitFor(&mqttConnected);
-    for (size_t i = 0; i < ARRAY_SIZE(commandTopics); ++i) /**< Subscription initialization index. */
+    for (size_t i = 0; i < STRIP_COMMAND_TOPIC_COUNT; ++i) /**< Subscription initialization index. */
     {
-        topics[i].topic = mqttText(commandTopics[i]);
+        topics[i].topic = mqttText(stripTopics.commands[i]);
         topics[i].qos = MQTT_QOS_1_AT_LEAST_ONCE;
     }
     subscriptions.list = topics;
@@ -691,13 +824,7 @@ static int mqttSession(void)
     }
     if (result == 0)
     {
-        /* Retained commands may arrive during subscribe; enforce the sample's OFF reconnect baseline. */
-        lightState.power = false;
-        result = Strip_hardwareApply(&lightState);
-    }
-    if (result == 0)
-    {
-        result = publishText(STRIP_HA_DISCOVERY, discoveryPayload);
+        result = publishText(stripTopics.discovery, discoveryPayload);
     }
     if (result == 0)
     {
@@ -705,7 +832,7 @@ static int mqttSession(void)
     }
     for (size_t i = 0; (result == 0) && (i < Strip_fieldCount); ++i) /**< Reconnect manual flag reset index. */
     {
-        result = publishText(manualTopics[i], "OFF");
+        result = publishText(stripTopics.manual[i], "OFF");
         manualDeadlines[i] = 0;
     }
     if (result == 0)
@@ -774,7 +901,7 @@ int main(void)
 
     if (result < 0)
     {
-        LOG_ERR("Cannot initialize safe MOSFET outputs: %d", result);
+        LOG_ERR("Cannot initialize safe bridge outputs: %d", result);
         return result;
     }
     result = Strip_statusDisplayInit();
@@ -800,14 +927,50 @@ int main(void)
         LOG_ERR("No Wi-Fi station interface");
         return -ENODEV;
     }
+    result = initTopics();
+    if (result < 0)
+    {
+        LOG_ERR("Cannot initialize MQTT topics: %d", result);
+        return result;
+    }
+    lightState = Strip_startupState;
+    result = Strip_hardwareApply(&lightState);
+    if (result < 0)
+    {
+        LOG_ERR("Cannot apply startup light state: %d", result);
+        return result;
+    }
     net_mgmt_init_event_callback(&wifiCallback, wifiEvent,
                                  NET_EVENT_WIFI_CONNECT_RESULT | NET_EVENT_WIFI_DISCONNECT_RESULT);
     net_mgmt_add_event_callback(&wifiCallback);
+    updateWebStatus();
+    result = Strip_webStart();
+    if (result < 0)
+    {
+        LOG_ERR("Cannot start web server: %d", result);
+        return result;
+    }
     k_thread_start(timeThread);
     for (;;)
     {
         const int64_t nowMs = k_uptime_get(); /**< Current reconnect time base. */
+        result = Strip_hardwareUpdate(nowMs);
+        if (result < 0)
+        {
+            lightState.power = false;
+            updateStatusDisplay();
+            updateWebStatus();
+            LOG_ERR("PWM fault latched; networking stopped until restart");
+            return result;
+        }
+        result = processWebCommands();
+        if (result < 0)
+        {
+            LOG_ERR("Web command hardware failure; stopping until restart");
+            return result;
+        }
         updateStatusDisplay();
+        updateWebStatus();
         if ((atomic_get(&wifiConnected) == 0) && (nowMs >= nextWifiMs))
         {
             requestWifi();
@@ -816,14 +979,7 @@ int main(void)
         if (networkReady() && (nowMs >= nextMqttMs))
         {
             result = mqttSession();
-            LOG_WRN("MQTT session ended: %d; turning strip off and retrying", result);
-            lightState.power = false;
-            result = Strip_hardwareApply(&lightState);
-            if (result < 0)
-            {
-                LOG_ERR("PWM fault latched; networking stopped until restart");
-                return result;
-            }
+            LOG_WRN("MQTT session ended: %d; preserving light settings and retrying", result);
             memset(manualDeadlines, 0, sizeof(manualDeadlines));
             nextMqttMs = k_uptime_get() + retryMs;
         }
