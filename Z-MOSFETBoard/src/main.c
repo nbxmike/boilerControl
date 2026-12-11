@@ -34,6 +34,7 @@ static const int pollMs = 50; /**< Maximum healthy-session delay before servicin
 static const int handshakeMs = 10000; /**< CONNACK, SUBACK and PINGRESP timeout in milliseconds. */
 static const int payloadTimeoutMs = 1000; /**< Maximum wait for a complete fragmented command. */
 static const int wifiTimeoutSeconds = 10; /**< Wi-Fi association request timeout. */
+static const int wifiRecoveryMs = 30000; /**< Bound association plus DHCP even if the driver ignores its timeout. */
 static const int ssidMaxBytes = 32; /**< Maximum supported Wi-Fi SSID length. */
 static const int passwordMinBytes = 8; /**< Minimum WPA2 passphrase length. */
 static const int passwordMaxBytes = 63; /**< Maximum WPA2 passphrase length. */
@@ -46,6 +47,7 @@ static const size_t isoTimeBytes = 20; /**< Expected length of YYYY-MM-DDTHH:MM:
 static struct net_if *wifiInterface; /**< ESP32 station interface, assigned before installing callbacks. */
 static struct net_mgmt_event_callback wifiCallback; /**< Wi-Fi link-event callback registration. */
 static atomic_t wifiConnected; /**< Link association status shared with callback and time worker. */
+static int64_t wifiRecoveryDeadlineMs; /**< Main-thread deadline for recovering a link without a usable lease. */
 static struct mqtt_client mqttClient; /**< MQTT session owned exclusively by the main thread. */
 static struct sockaddr_in brokerAddress; /**< Resolved IPv4 address and TCP port. */
 static bool brokerResolved;
@@ -137,8 +139,9 @@ static void wifiEvent(struct net_mgmt_event_callback *callback, /**< Callback ca
         const struct wifi_status *status = callback->info; /**< Association status supplied by the driver. */
         if ((status == NULL) || (status->status != 0))
         {
-            atomic_clear(&wifiConnected);
-            LOG_WRN("Wi-Fi association failed: %d", (status == NULL) ? -EIO : status->status);
+            /* A rejected duplicate request does not mean an existing link was lost. */
+            LOG_WRN("Wi-Fi association failed: %d (%s)", (status == NULL) ? -EIO : status->status,
+                    (status == NULL) ? "missing status" : wifi_conn_status_txt(status->conn_status));
             return;
         }
         atomic_set(&wifiConnected, 1);
@@ -147,9 +150,10 @@ static void wifiEvent(struct net_mgmt_event_callback *callback, /**< Callback ca
     }
     else if (event == NET_EVENT_WIFI_DISCONNECT_RESULT)
     {
+        const struct wifi_status *status = callback->info;
         atomic_clear(&wifiConnected);
         net_dhcpv4_stop(iface);
-        LOG_WRN("Wi-Fi disconnected");
+        LOG_WRN("Wi-Fi disconnected: %d", (status == NULL) ? -EIO : status->status);
     }
 }
 
@@ -798,9 +802,14 @@ static int mqttSession(void)
     result = mqtt_connect(&mqttClient);
     if (result < 0)
     {
+        LOG_WRN("MQTT TCP/CONNECT failed: %d", result);
         return result;
     }
     result = waitFor(&mqttConnected);
+    if (result < 0)
+    {
+        LOG_WRN("MQTT CONNACK failed: %d", result);
+    }
     for (size_t i = 0; i < STRIP_COMMAND_TOPIC_COUNT; ++i) /**< Subscription initialization index. */
     {
         topics[i].topic = mqttText(stripTopics.commands[i]);
@@ -867,11 +876,67 @@ static bool validConfiguration(void)
     return true;
 }
 
-static void requestWifi(void)
+static void requestWifi(int64_t nowMs)
 {
     struct wifi_connect_req_params request = { 0 }; /**< Station association configuration. */
+    struct wifi_iface_status status = { 0 };
     int result = 0; /**< Driver request status. */
 
+    result = net_mgmt(NET_REQUEST_WIFI_IFACE_STATUS, wifiInterface, &status, sizeof(status));
+    if (result < 0)
+    {
+        LOG_WRN("Cannot query Wi-Fi state: %d", result);
+        return;
+    }
+    if (wifiRecoveryDeadlineMs == 0)
+    {
+        wifiRecoveryDeadlineMs = nowMs + wifiRecoveryMs;
+    }
+    if (nowMs >= wifiRecoveryDeadlineMs)
+    {
+        LOG_WRN("Wi-Fi/DHCP stalled for %d ms (state %s); disconnecting before retry",
+                wifiRecoveryMs, wifi_state_txt(status.state));
+        result = net_mgmt(NET_REQUEST_WIFI_DISCONNECT, wifiInterface, NULL, 0);
+        if (result < 0)
+        {
+            LOG_WRN("Wi-Fi recovery disconnect failed: %d", result);
+        }
+        else
+        {
+            atomic_clear(&wifiConnected);
+            net_dhcpv4_stop(wifiInterface);
+        }
+        wifiRecoveryDeadlineMs = nowMs + wifiRecoveryMs;
+        return;
+    }
+    if (status.state == WIFI_STATE_COMPLETED)
+    {
+        /* Reconcile a missed association event without submitting another connect request. */
+        if (atomic_get(&wifiConnected) == 0)
+        {
+            LOG_WRN("Wi-Fi already associated (channel %u, RSSI %d); restarting DHCP tracking",
+                    status.channel, status.rssi);
+            atomic_set(&wifiConnected, 1);
+            net_dhcpv4_start(wifiInterface);
+        }
+        return;
+    }
+    if ((status.state >= WIFI_STATE_SCANNING) && (status.state < WIFI_STATE_COMPLETED))
+    {
+        LOG_INF("Wi-Fi connection pending: %s", wifi_state_txt(status.state));
+        return;
+    }
+    if (status.state != WIFI_STATE_DISCONNECTED && status.state != WIFI_STATE_INACTIVE)
+    {
+        LOG_WRN("Wi-Fi cannot connect in state %s", wifi_state_txt(status.state));
+        return;
+    }
+    if (atomic_get(&wifiConnected) != 0)
+    {
+        LOG_WRN("Wi-Fi link lost without a disconnect notification; discarding stale DHCP lease");
+        atomic_clear(&wifiConnected);
+        net_dhcpv4_stop(wifiInterface);
+    }
     request.ssid = (const uint8_t *)CONFIG_STRIP_WIFI_SSID;
     request.ssid_length = strlen(CONFIG_STRIP_WIFI_SSID);
     request.psk = (const uint8_t *)CONFIG_STRIP_WIFI_PASSWORD;
@@ -881,6 +946,7 @@ static void requestWifi(void)
     request.security = (request.psk_length == 0) ? WIFI_SECURITY_TYPE_NONE : WIFI_SECURITY_TYPE_PSK;
     request.mfp = WIFI_MFP_OPTIONAL;
     request.timeout = wifiTimeoutSeconds;
+    LOG_INF("Requesting Wi-Fi association");
     result = net_mgmt(NET_REQUEST_WIFI_CONNECT, wifiInterface, &request, sizeof(request));
     if ((result < 0) && (result != -EALREADY))
     {
@@ -979,9 +1045,13 @@ int main(void)
             }
             return ledError;
         }
-        if ((atomic_get(&wifiConnected) == 0) && (nowMs >= nextWifiMs))
+        if (networkReady())
         {
-            requestWifi();
+            wifiRecoveryDeadlineMs = 0;
+        }
+        else if (nowMs >= nextWifiMs)
+        {
+            requestWifi(nowMs);
             nextWifiMs = k_uptime_get() + retryMs;
         }
         if (networkReady() && (nowMs >= nextMqttMs))

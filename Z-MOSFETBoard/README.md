@@ -101,6 +101,15 @@ to eight, allowing HTTP clients alongside MQTT, DHCP, DNS and NTP. Network
 logging is enabled so HTTP failures and connection-pool exhaustion are visible
 on the serial console.
 
+Wi-Fi association and DHCP are managed by the application, with the driver's
+automatic DHCP and reconnect paths disabled. Retries check the driver's state
+instead of issuing duplicate association requests while a connection is pending.
+If association or DHCP leaves the device without a usable IPv4 address for
+30 seconds, it requests a Wi-Fi disconnect and retries after the normal
+five-second backoff. A broker outage alone does not reset a healthy Wi-Fi link
+or change the light settings. Wi-Fi debug logs include the driver's disconnect
+reason; MQTT logs distinguish TCP/CONNECT failures from CONNACK failures.
+
 ## Source map
 
 - [src/main.c](src/main.c): Wi-Fi association and DHCP, MQTT connection and
