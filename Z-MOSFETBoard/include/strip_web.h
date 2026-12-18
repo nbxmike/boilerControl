@@ -10,6 +10,8 @@ typedef struct
     char gateway[16];
     char broker[16];
     char root[STRIP_TOPIC_ROOT_CAPACITY];
+    char configuredRoot[STRIP_TOPIC_ROOT_CAPACITY];
+    bool configuredRootAvailable;
     char utcJson[32];
     uint16_t port;
     bool mqttUp;

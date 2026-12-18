@@ -22,6 +22,9 @@ The generic build target is `esp32_devkitc/esp32/procpu` (ESP32, not ESP32-S2 / 
 The COTS hardware utilizes NCE60H10K N-channel enhancement MOSFETs in TO-252 / DPAK packages.  These are 60V / 100 A MOSFETs with a RDSon of 4.5 mΩ if the drive is VGS = 10 V; however, the commercial assembly only supplies a VGS = 5V so the RDSon will be significantly higher and thus the current must be substantialy derated to perhaps 5A continous.
 
 At startup both active MOSFET outputs are first made inactive for initialization.
+If `Strip_hardwareInit` fails, the firmware logs the error, waits one second,
+and requests a cold reboot. A persistent failure will repeat this cycle.
+If no Wi-Fi interface is found, startup stops and logs the error every five seconds.
 After initialization and configuration validation, the strip turns ON at
 brightness 50 out of 254 (approximately 20%) and 500 mireds (fully warm),
 before connecting to Wi-Fi or MQTT. The firmware then associates with a 2.4 GHz
@@ -31,6 +34,9 @@ command topics below. Accepted brightness and mired commands update the two
 LEDC PWM channels. Light settings live in RAM only; every reboot uses the same
 startup settings rather than restoring the previous state. The MQTT topic root
 is stored separately in flash and survives reboot.
+If topic initialization fails, MQTT remains disconnected and initialization is
+retried every five seconds. The web interface remains available; saving a
+replacement topic requires usable flash storage.
 
 ## Pin assignment and wiring status
 
@@ -138,9 +144,11 @@ MQTT is shown as Up only after the broker connection and command subscriptions
 and initial application setup are ready. The display is redrawn on state changes
 and at least once every 15 seconds; each redraw shifts the text right by one
 character, returning to the left before the longest line would be clipped.
-The OLED is optional at runtime: if it
-does not initialize or stops responding, the firmware logs the problem and
-continues without further display updates.
+The OLED is optional at runtime: if initialization or a display update fails,
+the firmware logs the problem and continues operating while retrying display
+initialization no more often than every five seconds. A successful retry redraws
+the current status. An already-initialized OLED driver is not reset, so a
+power-cycled display may still need a device restart.
 
 ## Web interface
 
@@ -173,9 +181,11 @@ an error. Controls can be
 used while MQTT is offline, but retained broker state may remain stale until
 reconnection. Wi-Fi/MQTT outages and reconnection do not change the light settings.
 
-The topic field accepts 1-40 ASCII letters, digits, underscores or hyphens.
-Selecting **Save and restart** writes the root to flash and restarts the device; it persists across
-power loss. Startup light settings remain ON, 50/254, 500 mireds. The default
+The page warns when the topic is not 1-40 ASCII letters, digits, underscores
+or hyphens, but allows it to be saved. An invalid saved topic prevents MQTT
+from connecting until corrected. The stored value is limited to 40 UTF-8 bytes.
+Selecting **Save and restart** writes the root to flash and restarts the device;
+it persists across power loss. Startup light settings remain ON, 50/254, 500 mireds. The default
 root is `KitchenCombinedStrip`. Changing it affects all command, state, manual
 flag and discovery topics: existing Python automations and other clients must
 be updated. Retained messages under the previous root are not removed
@@ -250,6 +260,11 @@ Fades interpolate both PWM channels without blocking MQTT, manual-flag timers,
 or the display; a new command starts from the last applied PWM frame.
 Network loss does not cancel fades; they continue to the accepted target while
 offline. Blocking network connection attempts can delay fade updates.
+If a fade update fails, the firmware logs the error, stops the fade, and tries
+the final target once. If that also fails, it leaves the channels at their last
+successful settings; a partial update can leave the channels at different
+stages of the transition. Later commands can try again. Reported light settings
+remain the accepted target and can differ from the actual output.
 
 At startup/reconnect, after each accepted command, and on a STATE request,
 the firmware publishes retained snapshots to both
@@ -462,7 +477,7 @@ Tests cover scalar/JSON topic behavior, clamping, ON/OFF semantics, nested
 temperature precedence, malformed input and atomic rejection, plus all
 88,392 valid brightness/temperature pairs, PWM endpoints, Tasmota Backlog0
 commands and STATE replies, percent conversion, timed/interrupted fades,
-immediate shutdown and PWM faults during fades, and status LED PWM duty and blink timing.
+immediate power-off commands and PWM faults during fades, and status LED PWM duty and blink timing.
 They do not replace oscilloscope/load testing or on-board Wi-Fi/broker testing.
 
 Source follows these coding conventions:

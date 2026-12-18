@@ -44,6 +44,14 @@ static int outputsOff(void)
     int warmResult = pwm_set_dt(&warmOutput, warmOutput.period, 0); /**< Warm gate shutdown result. */
     int coolResult = pwm_set_dt(&coolOutput, coolOutput.period, 0); /**< Cool gate shutdown result. */
 
+    if (warmResult == 0)
+    {
+        appliedPulses.warmNs = 0;
+    }
+    if (coolResult == 0)
+    {
+        appliedPulses.coolNs = 0;
+    }
     if ((warmResult < 0) || (coolResult < 0))
     {
         LOG_ERR("PWM shutdown failed: warm=%d cool=%d", warmResult, coolResult);
@@ -83,7 +91,7 @@ int Strip_hardwareInit(void)
     return 0;
 }
 
-static int applyPwm(Strip_pwm_t pulses)
+static int setPwm(Strip_pwm_t pulses)
 {
     int result = 0; /**< PWM driver result. */
 
@@ -97,7 +105,12 @@ static int applyPwm(Strip_pwm_t pulses)
         result = pwm_set_dt(&warmOutput, warmOutput.period, pulses.warmNs);
         if (result == 0)
         {
+            appliedPulses.warmNs = pulses.warmNs;
             result = pwm_set_dt(&coolOutput, coolOutput.period, pulses.coolNs);
+            if (result == 0)
+            {
+                appliedPulses.coolNs = pulses.coolNs;
+            }
         }
     }
     else
@@ -105,22 +118,31 @@ static int applyPwm(Strip_pwm_t pulses)
         result = pwm_set_dt(&coolOutput, coolOutput.period, pulses.coolNs);
         if (result == 0)
         {
+            appliedPulses.coolNs = pulses.coolNs;
             result = pwm_set_dt(&warmOutput, warmOutput.period, pulses.warmNs);
+            if (result == 0)
+            {
+                appliedPulses.warmNs = pulses.warmNs;
+            }
         }
     }
+    return result;
+}
+
+static int applyPwm(Strip_pwm_t pulses)
+{
+    if (!hardwareReady)
+    {
+        return -ENODEV;
+    }
+    int result = setPwm(pulses);
+
     if (result < 0)
     {
-        LOG_ERR("PWM update failed: %d; disabling both white channels", result);
-        int shutdownResult = outputsOff(); /**< Emergency shutdown result. */
-        hardwareReady = false;
+        LOG_ERR("PWM update failed: %d", result);
         fading = false;
-        if (shutdownResult < 0)
-        {
-            LOG_ERR("Hardware fault requires inspection before restart");
-        }
         return result;
     }
-    appliedPulses = pulses;
     return 0;
 }
 
@@ -149,15 +171,25 @@ int Strip_hardwareApply(const Strip_state_t *state)
     return Strip_hardwareTransition(state, 0, 0);
 }
 
-int Strip_hardwareUpdate(int64_t nowMs)
+void Strip_hardwareUpdate(int64_t nowMs)
 {
     if (!fading)
     {
-        return 0;
+        return;
     }
     if ((nowMs - outputFade.startedMs) >= outputFade.durationMs)
     {
         fading = false;
     }
-    return applyPwm(Strip_fadePwm(&outputFade, nowMs));
+    int result = setPwm(Strip_fadePwm(&outputFade, nowMs));
+    if (result < 0)
+    {
+        fading = false;
+        LOG_ERR("PWM fade update failed: %d; attempting final target", result);
+        result = applyPwm(outputFade.target);
+        if (result < 0)
+        {
+            LOG_ERR("PWM fade final target failed: %d", result);
+        }
+    }
 }

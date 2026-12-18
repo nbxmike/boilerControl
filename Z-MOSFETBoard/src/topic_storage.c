@@ -2,6 +2,7 @@
 
 #include <zephyr/device.h>
 #include <zephyr/drivers/flash.h>
+#include <zephyr/kernel.h>
 #include <zephyr/kvss/nvs.h>
 #include <zephyr/storage/flash_map.h>
 #include <errno.h>
@@ -11,34 +12,40 @@
 #define STRIP_TOPIC_STORAGE_SECTORS 3
 
 static struct nvs_fs topicStorage;
+static bool topicStorageMounted;
+K_MUTEX_DEFINE(topicStorageMutex);
 
-int Strip_topicStorageInit(char root[STRIP_TOPIC_ROOT_CAPACITY])
+static int initTopicStorage(char root[STRIP_TOPIC_ROOT_CAPACITY])
 {
     struct flash_pages_info page = { 0 };
     ssize_t length;
     int result;
 
-    topicStorage.flash_device = PARTITION_DEVICE(storage_partition);
-    topicStorage.offset = PARTITION_OFFSET(storage_partition);
-    if (!device_is_ready(topicStorage.flash_device))
+    if (!topicStorageMounted)
     {
-        return -ENODEV;
-    }
-    result = flash_get_page_info_by_offs(topicStorage.flash_device, topicStorage.offset, &page);
-    if (result < 0)
-    {
-        return result;
-    }
-    if ((page.size == 0) || (page.size * STRIP_TOPIC_STORAGE_SECTORS > PARTITION_SIZE(storage_partition)))
-    {
-        return -EINVAL;
-    }
-    topicStorage.sector_size = page.size;
-    topicStorage.sector_count = STRIP_TOPIC_STORAGE_SECTORS;
-    result = nvs_mount(&topicStorage);
-    if (result < 0)
-    {
-        return result;
+        topicStorage.flash_device = PARTITION_DEVICE(storage_partition);
+        topicStorage.offset = PARTITION_OFFSET(storage_partition);
+        if (!device_is_ready(topicStorage.flash_device))
+        {
+            return -ENODEV;
+        }
+        result = flash_get_page_info_by_offs(topicStorage.flash_device, topicStorage.offset, &page);
+        if (result < 0)
+        {
+            return result;
+        }
+        if ((page.size == 0) || (page.size * STRIP_TOPIC_STORAGE_SECTORS > PARTITION_SIZE(storage_partition)))
+        {
+            return -EINVAL;
+        }
+        topicStorage.sector_size = page.size;
+        topicStorage.sector_count = STRIP_TOPIC_STORAGE_SECTORS;
+        result = nvs_mount(&topicStorage);
+        if (result < 0)
+        {
+            return result;
+        }
+        topicStorageMounted = true;
     }
     length = nvs_read(&topicStorage, STRIP_TOPIC_STORAGE_ID, root, STRIP_TOPIC_ROOT_CAPACITY);
     if (length == -ENOENT)
@@ -55,21 +62,29 @@ int Strip_topicStorageInit(char root[STRIP_TOPIC_ROOT_CAPACITY])
     {
         return -EINVAL;
     }
-    return Strip_validTopicRoot(root) ? 0 : -EINVAL;
+    return 0;
 }
 
-int Strip_topicStorageSave(const char *root)
+static int saveTopicStorage(const char *root)
 {
     char saved[STRIP_TOPIC_ROOT_CAPACITY];
     ssize_t written;
     ssize_t read;
     size_t length;
 
-    if (!Strip_validTopicRoot(root))
+    if (root == NULL)
     {
         return -EINVAL;
     }
     length = strlen(root) + 1;
+    if (length > sizeof(saved))
+    {
+        return -ENOSPC;
+    }
+    if (!topicStorageMounted)
+    {
+        return -ENODEV;
+    }
     written = nvs_write(&topicStorage, STRIP_TOPIC_STORAGE_ID, root, length);
     if (written < 0)
     {
@@ -85,4 +100,20 @@ int Strip_topicStorageSave(const char *root)
         return (int)read;
     }
     return ((size_t)read == length && memcmp(saved, root, length) == 0) ? 0 : -EIO;
+}
+
+int Strip_topicStorageInit(char root[STRIP_TOPIC_ROOT_CAPACITY])
+{
+    k_mutex_lock(&topicStorageMutex, K_FOREVER);
+    int result = initTopicStorage(root);
+    k_mutex_unlock(&topicStorageMutex);
+    return result;
+}
+
+int Strip_topicStorageSave(const char *root)
+{
+    k_mutex_lock(&topicStorageMutex, K_FOREVER);
+    int result = saveTopicStorage(root);
+    k_mutex_unlock(&topicStorageMutex);
+    return result;
 }

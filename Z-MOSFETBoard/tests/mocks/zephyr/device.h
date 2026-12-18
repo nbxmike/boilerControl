@@ -14,6 +14,7 @@ extern const struct device testDisplay;
 #define DEVICE_DT_GET(node) (&testDisplay)
 
 bool device_is_ready(const struct device *dev);
+int device_init(const struct device *dev);
 int display_set_pixel_format(const struct device *dev, int format);
 int display_blanking_off(const struct device *dev);
 

@@ -15,6 +15,7 @@
 #include <zephyr/net/socket.h>
 #include <zephyr/net/wifi_mgmt.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/reboot.h>
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
@@ -28,6 +29,7 @@ LOG_MODULE_REGISTER(cct_led_strip, LOG_LEVEL_INF);
 #define STRIP_TIME_STACK_SIZE 4096 /* Independent SNTP worker stack bytes. */
 #define STRIP_TIME_THREAD_PRIORITY 8 /* Lower priority than command processing. */
 #define STRIP_SUBSCRIPTION_ID 1 /* Packet identifier for the command subscription request. */
+#define STRIP_REBOOT_DELAY_SECONDS 1 /* Allow time for startup failure logs before reboot. */
 
 static const int retryMs = 5000; /**< Wi-Fi and MQTT reconnect backoff in milliseconds. */
 static const int pollMs = 50; /**< Maximum healthy-session delay before servicing manual flags. */
@@ -52,6 +54,9 @@ static struct mqtt_client mqttClient; /**< MQTT session owned exclusively by the
 static struct sockaddr_in brokerAddress; /**< Resolved IPv4 address and TCP port. */
 static bool brokerResolved;
 static Strip_topics_t stripTopics;
+static bool topicInitFailed;
+static char configuredTopicRoot[STRIP_TOPIC_ROOT_CAPACITY];
+static bool configuredTopicRootAvailable;
 static char discoveryPayload[1024];
 static uint8_t mqttRx[STRIP_MQTT_BUFFER_SIZE]; /**< MQTT packet receive storage. */
 static uint8_t mqttTx[STRIP_MQTT_BUFFER_SIZE]; /**< MQTT packet transmit storage. */
@@ -59,6 +64,7 @@ static bool mqttConnected; /**< Broker has accepted the current MQTT session. */
 static bool mqttSubscribed; /**< Broker has accepted all requested command topics. */
 static bool mqttReady; /**< MQTT connection and application setup are fully operational. */
 static bool statusDisplayReady; /**< OLED initialization succeeded and remains usable. */
+static int64_t nextStatusDisplayInitMs;
 static int sessionError; /**< Callback error propagated to the main network loop. */
 static int64_t pingDeadlineMs; /**< Deadline for an outstanding keepalive response, or zero. */
 static Strip_state_t lightState; /**< Accepted target settings; PWM may still be fading towards them. */
@@ -83,6 +89,23 @@ static bool networkReady(void)
     return (address != NULL) && !net_ipv4_is_addr_unspecified(address);
 }
 
+static void initStatusDisplay(void)
+{
+    int result = Strip_statusDisplayInit();
+
+    if (result < 0)
+    {
+        statusDisplayReady = false;
+        nextStatusDisplayInitMs = k_uptime_get() + retryMs;
+        LOG_WRN("OLED status display initialization failed: %d; retrying", result);
+    }
+    else
+    {
+        statusDisplayReady = true;
+        LOG_INF("OLED status display initialized");
+    }
+}
+
 static void updateStatusDisplay(void)
 {
     const struct in_addr *address = NULL; /**< Preferred leased IPv4 address. */
@@ -92,7 +115,15 @@ static void updateStatusDisplay(void)
 
     if (!statusDisplayReady)
     {
-        return;
+        if (k_uptime_get() < nextStatusDisplayInitMs)
+        {
+            return;
+        }
+        initStatusDisplay();
+        if (!statusDisplayReady)
+        {
+            return;
+        }
     }
     if ((wifiInterface != NULL) && (atomic_get(&wifiConnected) != 0))
     {
@@ -120,8 +151,9 @@ static void updateStatusDisplay(void)
     result = Strip_statusDisplayUpdate(&state);
     if (result < 0)
     {
-        LOG_ERR("OLED status update failed: %d; disabling the display", result);
+        LOG_ERR("OLED status update failed: %d; retrying initialization", result);
         statusDisplayReady = false;
+        nextStatusDisplayInitMs = k_uptime_get() + retryMs;
     }
 }
 
@@ -205,6 +237,8 @@ static int initTopics(void)
         LOG_ERR("Cannot load MQTT topic from flash: %d", result);
         return result;
     }
+    memcpy(configuredTopicRoot, root, strlen(root) + 1);
+    configuredTopicRootAvailable = true;
     result = Strip_buildTopics(&stripTopics, root);
     if (result < 0)
     {
@@ -258,6 +292,8 @@ static void updateWebStatus(void)
         LOG_WRN("Unable to format broker address for web status");
     }
     memcpy(status.root, stripTopics.root, sizeof(status.root));
+    memcpy(status.configuredRoot, configuredTopicRoot, sizeof(status.configuredRoot));
+    status.configuredRootAvailable = configuredTopicRootAvailable;
     status.port = CONFIG_STRIP_MQTT_PORT;
     status.mqttUp = networkReady() && mqttReady && mqttConnected && mqttSubscribed && sessionError == 0;
     status.light = lightState;
@@ -438,10 +474,6 @@ static int processWebCommands(void)
                 }
             }
         }
-        else
-        {
-            lightState.power = false;
-        }
         updateWebStatus();
         Strip_webCompleteCommand(command.id, result);
         if (result < 0)
@@ -547,7 +579,6 @@ static void receiveCommand(const struct mqtt_publish_param *publication) /**< In
         result = Strip_hardwareTransition(&command.state, command.transitionMs, k_uptime_get());
         if (result < 0)
         {
-            lightState.power = false;
             sessionError = result;
             return;
         }
@@ -687,12 +718,7 @@ static int serviceMqttCore(void)
             pingDeadlineMs = k_uptime_get() + handshakeMs;
         }
     }
-    result = Strip_hardwareUpdate(k_uptime_get());
-    if (result < 0)
-    {
-        lightState.power = false;
-        return result;
-    }
+    Strip_hardwareUpdate(k_uptime_get());
     return clearExpiredFlags();
 }
 
@@ -959,92 +985,91 @@ int main(void)
     int result = Strip_hardwareInit(); /**< Hardware initialization and later network-session result. */
     int64_t nextWifiMs = 0; /**< Next association attempt time. */
     int64_t nextMqttMs = 0; /**< Next broker connection attempt time. */
+    int64_t nextTopicInitMs = 0; /**< Next topic initialization retry time. */
 
     if (result < 0)
     {
-        LOG_ERR("Cannot initialize safe MOSFET outputs: %d", result);
-        return result;
+        /* PWM or GPIO devices may be unavailable, or output configuration may fail. */
+        LOG_ERR("Strip_hardwareInit failed, error: %d; rebooting in %d second(s)", result, STRIP_REBOOT_DELAY_SECONDS);
+        k_sleep(K_SECONDS(STRIP_REBOOT_DELAY_SECONDS));
+        sys_reboot(SYS_REBOOT_COLD);
     }
-    result = Strip_statusLedInit();
+
+    result = Strip_statusLedInit();  // Prints its own initialization status to the log.
     if (result < 0)
     {
-        return result;
+        // inconsequential; continue without status LED.
     }
-    if (!validConfiguration())
+
+    if (!validConfiguration())  // Prints its own error message to the log.
     {
-        return -EINVAL;
+        k_sleep(K_SECONDS(STRIP_REBOOT_DELAY_SECONDS));  // Not enough information to continue, rebooting, though 
+        sys_reboot(SYS_REBOOT_COLD);                     // that will not fix the underlying configuration issue.
     }
+
     wifiInterface = net_if_get_wifi_sta();
     if (wifiInterface == NULL)
     {
-        LOG_ERR("No Wi-Fi station interface");
-        return -ENODEV;
+        for (;;)   // Critical error, there is no network interface for a network device
+        {
+            LOG_ERR("No Wi-Fi station interface, change hardware or configuration");
+            k_sleep(K_SECONDS(STRIP_REBOOT_DELAY_SECONDS));
+            sys_reboot(SYS_REBOOT_COLD);
+        }
     }
+    
     lightState = Strip_startupState;
     result = Strip_hardwareApply(&lightState);
     if (result < 0)
     {
-        LOG_ERR("Cannot apply startup light state: %d", result);
-        return result;
+        LOG_ERR("Cannot apply startup light state, error: %d, proceeding", result);
     }
+
     result = initTopics();
     if (result < 0)
     {
-        LOG_ERR("Cannot initialize MQTT topics: %d", result);
-        return result;
-    }
-    net_mgmt_init_event_callback(&wifiCallback, wifiEvent,
-                                 NET_EVENT_WIFI_CONNECT_RESULT | NET_EVENT_WIFI_DISCONNECT_RESULT);
-    net_mgmt_add_event_callback(&wifiCallback);
-    result = Strip_statusDisplayInit();
-    if (result < 0)
-    {
-        LOG_WRN("OLED status display unavailable: %d; continuing without it", result);
+        topicInitFailed = true;
+        LOG_ERR("Cannot initialize MQTT topics, error: %d, proceeding", result);
+        nextTopicInitMs = k_uptime_get() + retryMs;
     }
     else
     {
-        statusDisplayReady = true;
+        topicInitFailed = false;
     }
+
+    net_mgmt_init_event_callback(&wifiCallback, wifiEvent,
+                                 NET_EVENT_WIFI_CONNECT_RESULT | NET_EVENT_WIFI_DISCONNECT_RESULT);
+    net_mgmt_add_event_callback(&wifiCallback);
+
+    initStatusDisplay();
+    
     updateWebStatus();
     result = Strip_webStart();
     if (result < 0)
     {
-        LOG_ERR("Cannot start web server: %d", result);
-        return result;
+        LOG_ERR("Cannot start web server, error: %d, proceeding", result);
     }
+    else
+    {
+    }
+
     k_thread_start(timeThread);
     for (;;)
     {
         const int64_t nowMs = k_uptime_get(); /**< Current reconnect time base. */
-        result = Strip_hardwareUpdate(nowMs);
-        if (result < 0)
-        {
-            lightState.power = false;
-            updateStatusDisplay();
-            updateWebStatus();
-            LOG_ERR("PWM fault latched; networking stopped until restart");
-            return result;
-        }
+        Strip_hardwareUpdate(nowMs);
+
         result = processWebCommands();
         if (result < 0)
         {
-            LOG_ERR("Web command hardware failure; stopping until restart");
-            return result;
+            LOG_ERR("Web command returned failure: %d; moving on", result);
         }
+
         updateStatusDisplay();
+        
         updateWebStatus();
-        result = Strip_statusLedUpdate(nowMs, networkReady());
-        if (result < 0)
-        {
-            int ledError = result;
-            lightState.power = false;
-            result = Strip_hardwareApply(&lightState);
-            if (result < 0)
-            {
-                LOG_ERR("Failed to turn strip off after status LED failure: %d", result);
-            }
-            return ledError;
-        }
+        Strip_statusLedUpdate(nowMs, networkReady());
+
         if (networkReady())
         {
             wifiRecoveryDeadlineMs = 0;
@@ -1054,7 +1079,21 @@ int main(void)
             requestWifi(nowMs);
             nextWifiMs = k_uptime_get() + retryMs;
         }
-        if (networkReady() && (nowMs >= nextMqttMs))
+        if (topicInitFailed && (nowMs >= nextTopicInitMs))
+        {
+            result = initTopics();
+            if (result < 0)
+            {
+                LOG_WRN("MQTT topic initialization retry failed: %d", result);
+                nextTopicInitMs = k_uptime_get() + retryMs;
+            }
+            else
+            {
+                topicInitFailed = false;
+                LOG_INF("MQTT topics initialized");
+            }
+        }
+        if (!topicInitFailed && networkReady() && (nowMs >= nextMqttMs))
         {
             result = mqttSession();
             LOG_WRN("MQTT session ended: %d; preserving light settings and retrying", result);

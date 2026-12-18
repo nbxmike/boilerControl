@@ -39,9 +39,18 @@ static const char page[] =
     "<label>Color temperature (153-500 mireds) <input id='ct' type='text' inputmode='numeric'></label><br>"
     "<button id='apply' type='button'>Apply</button></fieldset>"
     "<fieldset><legend>MQTT topic</legend><label>Major topic <input id='root' type='text' maxlength='40'></label>"
+    "<p id='topic-warning' role='status' aria-live='polite'></p>"
     "<button id='save' type='button'>Save and restart</button><p>Changing this breaks existing automation topics. "
     "Old retained discovery/state may need manual removal.</p></fieldset><pre id='message'></pre>"
-    "<script>const e=id=>document.getElementById(id);let pending=0,editing=false;"
+    "<script>const e=id=>document.getElementById(id);"
+    "let pending=0,editing=false,topicEditing=false,topicLoaded=false,storedTopicValid=false;"
+    "function validTopic(root){return root.length>0&&root.length<=40&&!/[^A-Za-z0-9_-]/.test(root)}"
+    "function checkTopic(){e('topic-warning').textContent=!topicLoaded&&!topicEditing?"
+    "'Topic unavailable; MQTT cannot start until it can be loaded.':"
+    "(topicEditing?validTopic(e('root').value):storedTopicValid)?'':"
+    "'Invalid topic. '+(topicEditing?'If saved, MQTT':'MQTT')+"
+    "' will not work until corrected. Use 1-40 ASCII letters, digits, underscores or hyphens.'}"
+    "e('root').oninput=()=>{topicEditing=true;checkTopic()};"
     "for(let id of ['power','brightness','ct'])e(id).oninput=()=>editing=true;"
     "function value(id,v){if(document.activeElement!==e(id))e(id).value=v}"
     "async function refresh(){try{let r=await fetch('/api/status',{cache:'no-store'});"
@@ -51,7 +60,9 @@ static const char page[] =
     "e('led').textContent=(s.power?'ON':'OFF')+' / '+s.brightness+' / '+s.ct+' mireds';"
     "e('clock').textContent=(s.utc||'Not synchronized')+' / '+s.ntp;"
     "if(!pending&&!editing){value('power',s.power?'ON':'OFF');value('brightness',s.brightness);value('ct',s.ct)}"
-    "if(!e('root').value)value('root',s.root);"
+    "if(s.root_available&&!topicEditing){let b=Uint8Array.from(s.root_hex.match(/../g)||[],x=>parseInt(x,16));"
+    "let root=new TextDecoder('utf-8',{ignoreBOM:true}).decode(b);"
+    "e('root').value=root;storedTopicValid=validTopic(root);topicLoaded=true}checkTopic();"
     "if(pending&&s.completed===pending){e('message').textContent=s.result===0?'Light updated.':"
     "'Light update failed (error '+s.result+').';editing=s.result!==0;pending=0;e('apply').disabled=false}"
     "else if(pending&&s.completed>pending){e('message').textContent='Command result unavailable; check LED status.';"
@@ -65,9 +76,10 @@ static const char page[] =
     "and temperature 153-500.';return}try{e('apply').disabled=true;let x=JSON.parse(await post('/api/light',"
     "p+' '+b+' '+c));pending=x.request;e('message').textContent='Command queued; waiting for device.';"
     "await refresh()}catch(x){e('apply').disabled=false;e('message').textContent='Failed: '+x.message}};"
-    "e('save').onclick=async()=>{let root=e('root').value.trim();if(!/^[A-Za-z0-9_-]{1,40}$/.test(root))"
-    "{e('message').textContent='Topic must use 1-40 letters, digits, underscores or hyphens.';return}"
-    "if(!confirm('Save topic and restart? Existing automations must be updated.'))return;"
+    "e('save').onclick=async()=>{let root=e('root').value;"
+    "if(new TextEncoder().encode(root).length>40){e('message').textContent='Topic exceeds 40 bytes and cannot be saved.';return}"
+    "if(!confirm('Save topic and restart? Existing automations must be updated.'+"
+    "(validTopic(root)?'':' This topic is invalid; MQTT will not work until corrected.')))return;"
     "try{e('message').textContent=await post('/api/topic',root)}catch(x){e('message').textContent='Failed: '+x.message}};"
     "refresh();setInterval(refresh,2000);</script></body></html>";
 
@@ -114,6 +126,8 @@ static int statusHandler(struct http_client_ctx *client, enum http_transaction_s
 {
     static char body[WEB_STATUS_CAPACITY];
     Strip_web_status_t snapshot;
+    char rootHex[2 * STRIP_TOPIC_ROOT_CAPACITY - 1];
+    static const char hex[] = "0123456789abcdef";
     int length;
     ARG_UNUSED(client);
     ARG_UNUSED(request);
@@ -125,12 +139,23 @@ static int statusHandler(struct http_client_ctx *client, enum http_transaction_s
     k_mutex_lock(&webStatusMutex, K_FOREVER);
     snapshot = webStatus;
     k_mutex_unlock(&webStatusMutex);
+    size_t rootLength = strlen(snapshot.configuredRoot);
+    for (size_t i = 0; i < rootLength; ++i)
+    {
+        uint8_t byte = (uint8_t)snapshot.configuredRoot[i];
+        rootHex[2 * i] = hex[byte >> 4];
+        rootHex[2 * i + 1] = hex[byte & 0x0f];
+    }
+    rootHex[2 * rootLength] = '\0';
     length = snprintf(body, sizeof(body),
                       "{\"ip\":\"%s\",\"mask\":\"%s\",\"gateway\":\"%s\",\"broker\":\"%s\","
-                      "\"port\":%u,\"mqtt\":%s,\"root\":\"%s\",\"power\":%s,\"brightness\":%u,"
+                      "\"port\":%u,\"mqtt\":%s,\"root\":\"%s\",\"root_available\":%s,\"root_hex\":\"%s\","
+                      "\"power\":%s,\"brightness\":%u,"
                       "\"ct\":%u,\"utc\":%s,\"ntp\":\"%s\",\"completed\":%u,\"result\":%d}",
                       snapshot.ip, snapshot.mask, snapshot.gateway, snapshot.broker, snapshot.port,
-                      snapshot.mqttUp ? "true" : "false", snapshot.root, snapshot.light.power ? "true" : "false",
+                      snapshot.mqttUp ? "true" : "false", snapshot.root,
+                      snapshot.configuredRootAvailable ? "true" : "false", rootHex,
+                      snapshot.light.power ? "true" : "false",
                       snapshot.light.brightness, snapshot.light.colorTemp, snapshot.utcJson,
                       snapshot.ntpResult == 1 ? "Reply" : snapshot.ntpResult == 2 ? "No reply" : "Not queried",
                       (unsigned int)snapshot.completedId, snapshot.commandResult);

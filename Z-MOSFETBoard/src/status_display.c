@@ -73,9 +73,20 @@ int Strip_statusDisplayInit(void)
 {
     int result = 0;
 
+    if (framebufferReady)
+    {
+        cfb_framebuffer_deinit(statusDisplay);
+        framebufferReady = false;
+    }
+    hasPreviousState = false;
+    horizontalOffset = 0;
     if (!device_is_ready(statusDisplay))
     {
-        return -ENODEV;
+        result = device_init(statusDisplay);
+        if (result < 0)
+        {
+            return result;
+        }
     }
     result = display_set_pixel_format(statusDisplay, PIXEL_FORMAT_MONO10);
     if (result != 0)
@@ -99,7 +110,11 @@ int Strip_statusDisplayInit(void)
     }
     if (result == 0)
     {
-        result = cfb_framebuffer_clear(statusDisplay, true);
+        result = cfb_framebuffer_clear(statusDisplay, false);
+    }
+    if (result == 0)
+    {
+        result = cfb_framebuffer_finalize(statusDisplay);
     }
     if (result == 0)
     {
