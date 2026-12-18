@@ -7,17 +7,18 @@
 
 LOG_MODULE_REGISTER(status_led, LOG_LEVEL_INF);
 
-#define STRIP_STATUS_LED_NO_IP_TOGGLE_MS 250
-#define STRIP_STATUS_LED_HAS_IP_TOGGLE_MS 500
+#define STRIP_STATUS_LED_NO_IP_TOGGLE_MS 250 /* Blink interval while no IP address is available. */
+#define STRIP_STATUS_LED_HAS_IP_TOGGLE_MS 500 /* Blink interval after obtaining an IP address. */
 
 BUILD_ASSERT((STRIP_STATUS_LED_DUTY_PERCENT >= 0) && (STRIP_STATUS_LED_DUTY_PERCENT <= 100),
              "Status LED duty must be between 0 and 100 percent");
 
-static const struct pwm_dt_spec statusLed = PWM_DT_SPEC_GET(DT_NODELABEL(status_led));
-static bool statusLedOn;
-static bool statusLedHasIp;
-static int64_t nextStatusLedToggleMs;
+static const struct pwm_dt_spec statusLed = PWM_DT_SPEC_GET(DT_NODELABEL(status_led)); /**< Onboard LED PWM device. */
+static bool statusLedOn; /**< Current logical output state of the status LED. */
+static bool statusLedHasIp; /**< Network state used to select the blink interval. */
+static int64_t nextStatusLedToggleMs; /**< Uptime when the LED may next change state. */
 
+/** Verifies the LED PWM device and initializes its output to off. */
 int Strip_statusLedInit(void)
 {
     int result;
@@ -35,6 +36,7 @@ int Strip_statusLedInit(void)
     return result;
 }
 
+/** Blinks the onboard LED at a rate indicating whether Wi-Fi has an IP address. */
 int Strip_statusLedUpdate(int64_t nowMs, bool hasIp)
 {
     const int toggleMs = hasIp ? STRIP_STATUS_LED_HAS_IP_TOGGLE_MS : STRIP_STATUS_LED_NO_IP_TOGGLE_MS;

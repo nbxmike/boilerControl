@@ -8,13 +8,14 @@
 #include <errno.h>
 #include <string.h>
 
-#define STRIP_TOPIC_STORAGE_ID 1
-#define STRIP_TOPIC_STORAGE_SECTORS 3
+#define STRIP_TOPIC_STORAGE_ID 1 /* NVS record identifier for the persisted topic root. */
+#define STRIP_TOPIC_STORAGE_SECTORS 3 /* Flash sectors reserved for topic settings. */
 
-static struct nvs_fs topicStorage;
-static bool topicStorageMounted;
-K_MUTEX_DEFINE(topicStorageMutex);
+static struct nvs_fs topicStorage; /**< NVS filesystem mounted on the storage partition. */
+static bool topicStorageMounted; /**< True after the NVS filesystem is mounted. */
+K_MUTEX_DEFINE(topicStorageMutex); /**< Serializes NVS initialization, reads, and writes. */
 
+/** Mounts topic storage if needed and reads the saved root or its default. */
 static int initTopicStorage(char root[STRIP_TOPIC_ROOT_CAPACITY])
 {
     struct flash_pages_info page = { 0 };
@@ -65,6 +66,7 @@ static int initTopicStorage(char root[STRIP_TOPIC_ROOT_CAPACITY])
     return 0;
 }
 
+/** Persists a topic root and verifies the stored value by reading it back. */
 static int saveTopicStorage(const char *root)
 {
     char saved[STRIP_TOPIC_ROOT_CAPACITY];
@@ -102,6 +104,7 @@ static int saveTopicStorage(const char *root)
     return ((size_t)read == length && memcmp(saved, root, length) == 0) ? 0 : -EIO;
 }
 
+/** Loads the persisted topic root, using the compiled default when none exists. */
 int Strip_topicStorageInit(char root[STRIP_TOPIC_ROOT_CAPACITY])
 {
     k_mutex_lock(&topicStorageMutex, K_FOREVER);
@@ -110,6 +113,7 @@ int Strip_topicStorageInit(char root[STRIP_TOPIC_ROOT_CAPACITY])
     return result;
 }
 
+/** Saves a validated topic root to non-volatile storage. */
 int Strip_topicStorageSave(const char *root)
 {
     k_mutex_lock(&topicStorageMutex, K_FOREVER);

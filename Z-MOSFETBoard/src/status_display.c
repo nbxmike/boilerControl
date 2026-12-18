@@ -7,18 +7,18 @@
 #include <stdio.h>
 #include <string.h>
 
-#define STRIP_DISPLAY_FONT_FIRST_CHAR 32
-#define STRIP_DISPLAY_FONT_LAST_CHAR 126
-#define STRIP_DISPLAY_FONT_WIDTH 5
-#define STRIP_DISPLAY_FONT_HEIGHT 7
-#define STRIP_DISPLAY_LINE_COUNT 4
-#define STRIP_DISPLAY_LINE_SPACING 16
-#define STRIP_DISPLAY_REFRESH_MS 15000
-#define STRIP_DISPLAY_WIDTH 128
-#define STRIP_DISPLAY_CHARACTER_ADVANCE (STRIP_DISPLAY_FONT_WIDTH + 1)
+#define STRIP_DISPLAY_FONT_FIRST_CHAR 32 /* First ASCII code supported by the display font. */
+#define STRIP_DISPLAY_FONT_LAST_CHAR 126 /* Last ASCII code supported by the display font. */
+#define STRIP_DISPLAY_FONT_WIDTH 5 /* Glyph width in pixels. */
+#define STRIP_DISPLAY_FONT_HEIGHT 7 /* Glyph height in pixels. */
+#define STRIP_DISPLAY_LINE_COUNT 4 /* Number of status lines drawn per refresh. */
+#define STRIP_DISPLAY_LINE_SPACING 16 /* Vertical distance between status lines, in pixels. */
+#define STRIP_DISPLAY_REFRESH_MS 15000 /* Maximum interval between unchanged status refreshes. */
+#define STRIP_DISPLAY_WIDTH 128 /* OLED display width in pixels. */
+#define STRIP_DISPLAY_CHARACTER_ADVANCE (STRIP_DISPLAY_FONT_WIDTH + 1) /* Horizontal step between glyphs. */
 
 static const uint8_t statusFont[STRIP_DISPLAY_FONT_LAST_CHAR - STRIP_DISPLAY_FONT_FIRST_CHAR + 1]
-                              [STRIP_DISPLAY_FONT_WIDTH] =
+                              [STRIP_DISPLAY_FONT_WIDTH] /**< Sparse glyph columns indexed by ASCII character. */ =
     {
         [' ' - STRIP_DISPLAY_FONT_FIRST_CHAR] = {0x00, 0x00, 0x00, 0x00, 0x00},
         [':' - STRIP_DISPLAY_FONT_FIRST_CHAR] = {0x00, 0x36, 0x36, 0x00, 0x00},
@@ -53,15 +53,16 @@ static const uint8_t statusFont[STRIP_DISPLAY_FONT_LAST_CHAR - STRIP_DISPLAY_FON
     };
 
 FONT_ENTRY_DEFINE(stripStatusFont, STRIP_DISPLAY_FONT_WIDTH, STRIP_DISPLAY_FONT_HEIGHT, CFB_FONT_MONO_VPACKED,
-                  statusFont, STRIP_DISPLAY_FONT_FIRST_CHAR, STRIP_DISPLAY_FONT_LAST_CHAR);
+                  statusFont, STRIP_DISPLAY_FONT_FIRST_CHAR, STRIP_DISPLAY_FONT_LAST_CHAR); /**< Registered OLED font. */
 
-static const struct device *const statusDisplay = DEVICE_DT_GET(DT_CHOSEN(zephyr_display));
-static Strip_display_state_t previousState;
-static int64_t previousUpdateMs;
-static uint16_t horizontalOffset;
-static bool framebufferReady;
-static bool hasPreviousState;
+static const struct device *const statusDisplay = DEVICE_DT_GET(DT_CHOSEN(zephyr_display)); /**< Configured OLED device. */
+static Strip_display_state_t previousState; /**< Last successfully rendered status snapshot. */
+static int64_t previousUpdateMs; /**< Uptime of the last successful framebuffer update. */
+static uint16_t horizontalOffset; /**< Horizontal text position for the next refresh. */
+static bool framebufferReady; /**< True after framebuffer initialization succeeds. */
+static bool hasPreviousState; /**< True after a complete status snapshot has been rendered. */
 
+/** Reports whether display-visible status differs from the last rendered snapshot. */
 static bool stateChanged(const Strip_display_state_t *state)
 {
     return !hasPreviousState || (strcmp(state->ipAddress, previousState.ipAddress) != 0) ||
@@ -69,6 +70,7 @@ static bool stateChanged(const Strip_display_state_t *state)
            (state->brightness != previousState.brightness) || (state->mireds != previousState.mireds);
 }
 
+/** Initializes the OLED framebuffer, font, and text rendering settings. */
 int Strip_statusDisplayInit(void)
 {
     int result = 0;
@@ -133,6 +135,7 @@ int Strip_statusDisplayInit(void)
     return 0;
 }
 
+/** Draws changed or periodically refreshed network and light status on the OLED. */
 int Strip_statusDisplayUpdate(const Strip_display_state_t *state)
 {
     char mqttLine[16];

@@ -12,8 +12,8 @@
 #define STRIP_HA_COMMAND "lights/" STRIP_TOPIC_ROOT "/set" /* Home Assistant JSON command topic. */
 #define STRIP_HA_STATE "lights/" STRIP_TOPIC_ROOT "/state" /* Home Assistant JSON state topic. */
 #define STRIP_HA_DISCOVERY "homeassistant/light/" STRIP_TOPIC_ROOT "/light/config" /* Discovery topic. */
-#define STRIP_TASMOTA_RESULT STRIP_STATE_PREFIX "RESULT"
-#define STRIP_TASMOTA_STATE "tele/" STRIP_TOPIC_ROOT "/STATE"
+#define STRIP_TASMOTA_RESULT STRIP_STATE_PREFIX "RESULT" /* Tasmota-compatible command result topic. */
+#define STRIP_TASMOTA_STATE "tele/" STRIP_TOPIC_ROOT "/STATE" /* Tasmota-compatible telemetry topic. */
 #define STRIP_BRIGHTNESS_MIN 1 /* Lowest stored brightness, matching the sample. */
 #define STRIP_BRIGHTNESS_MAX 254 /* Full-scale brightness, matching the sample. */
 #define STRIP_BRIGHTNESS_DEFAULT 50 /* Startup brightness on the 1..254 scale. */
@@ -22,8 +22,8 @@
 #define STRIP_MANUAL_CLEAR_MS 5000 /* Retained manual flags clear five seconds after the last command. */
 #define STRIP_COMMAND_CAPACITY 512 /* Maximum accepted command bytes, excluding terminator. */
 #define STRIP_TOPIC_ROOT_CAPACITY 41 /* Topic root plus NUL; ASCII letters, digits, underscore and hyphen. */
-#define STRIP_TOPIC_CAPACITY 128
-#define STRIP_COMMAND_TOPIC_COUNT 9
+#define STRIP_TOPIC_CAPACITY 128 /* Maximum bytes in a built MQTT topic. */
+#define STRIP_COMMAND_TOPIC_COUNT 9 /* Number of accepted command topics. */
 
 typedef enum
 {
@@ -56,9 +56,13 @@ typedef struct
     char telemetry[STRIP_TOPIC_CAPACITY];
 } Strip_topics_t;
 
+/** Builds all MQTT topics associated with a validated topic root. */
 int Strip_buildTopics(Strip_topics_t *topics, const char *root);
+/** Validates the bounded ASCII topic-root syntax. */
 bool Strip_validTopicRoot(const char *root);
+/** Maps an exact command topic to its canonical command name. */
 const char *Strip_canonicalCommand(const Strip_topics_t *topics, const char *topic);
+/** Parses the web form's power, brightness, and color-temperature fields. */
 int Strip_parseWebLight(const char *text, Strip_state_t *state);
 
 typedef struct
@@ -83,21 +87,21 @@ typedef struct
     uint32_t durationMs;
 } Strip_fade_t;
 
-/* Parse native scalar/JSON commands, automation Backlog0, or a read-only STATE request atomically. */
+/** Parses a scalar, JSON, Backlog0, or read-only STATE command atomically. */
 int Strip_parseCommand(const char *topic, /**< NUL-terminated MQTT destination topic. */
                        char *payload, /**< Mutable command buffer with a trailing NUL. */
                        size_t length, /**< Payload bytes, not including the terminator. */
                        const Strip_state_t *current, /**< Last accepted target settings. */
                        Strip_command_t *command); /**< Validated output, usable only when the return value is zero. */
 
-/* Constant-total-duty linear blending in mireds; OFF preserves settings but produces zero pulses. */
+/** Converts brightness and mireds to constant-duty warm/cool PWM pulses. */
 Strip_pwm_t Strip_computePwm(const Strip_state_t *state, /**< Validated brightness, temperature and power settings. */
                              uint32_t periodNs); /**< PWM period in nanoseconds. */
 
-/* Interpolate both PWM channels without blocking command handling. */
+/** Interpolates both PWM channels at the supplied monotonic time. */
 Strip_pwm_t Strip_fadePwm(const Strip_fade_t *fade, int64_t nowMs);
 
-/* Format the POWER/Dimmer/CT JSON consumed by the existing Python automations. */
+/** Formats POWER/Dimmer/CT JSON for existing automation consumers. */
 int Strip_formatTasmotaState(const Strip_state_t *state, char *payload, size_t capacity);
 
 #endif

@@ -11,19 +11,19 @@
 #include <string.h>
 #include <strings.h>
 
-#define WEB_BODY_CAPACITY 128
-#define WEB_STATUS_CAPACITY 512
+#define WEB_BODY_CAPACITY 128 /* Maximum bytes accepted in a fragmented POST body. */
+#define WEB_STATUS_CAPACITY 512 /* Maximum serialized JSON status response size. */
 LOG_MODULE_REGISTER(strip_web, LOG_LEVEL_INF);
 
-K_MUTEX_DEFINE(webStatusMutex);
-K_MSGQ_DEFINE(webCommands, sizeof(Strip_web_command_t), 4, 4);
-static Strip_web_status_t webStatus;
-static uint32_t nextCommandId;
-static uint16_t webPort = 80;
+K_MUTEX_DEFINE(webStatusMutex); /**< Protects status snapshots shared with HTTP callbacks. */
+K_MSGQ_DEFINE(webCommands, sizeof(Strip_web_command_t), 4, 4); /**< Bounded queue for web light commands. */
+static Strip_web_status_t webStatus; /**< Latest network, MQTT, and light status served by HTTP. */
+static uint32_t nextCommandId; /**< Monotonic identifier assigned to queued light commands. */
+static uint16_t webPort = 80; /**< HTTP service port. */
 
-HTTP_SERVER_REGISTER_HEADER_CAPTURE(stripRequestHeader, "X-Strip-Request");
+HTTP_SERVER_REGISTER_HEADER_CAPTURE(stripRequestHeader, "X-Strip-Request"); /**< Captured request authorization header. */
 
-static const char page[] =
+static const char page[] /**< Embedded status and light-control web page. */ =
     "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
     "<title>CCT strip</title><link rel='icon' href='data:,'><style>body{background:#000;color:#fff;font:16px sans-serif;max-width:48em;"
     "margin:2em auto;padding:0 1em}input,button{background:#000;color:#fff;border:1px solid #fff;"
@@ -83,20 +83,22 @@ static const char page[] =
     "try{e('message').textContent=await post('/api/topic',root)}catch(x){e('message').textContent='Failed: '+x.message}};"
     "refresh();setInterval(refresh,2000);</script></body></html>";
 
-static struct http_resource_detail_static pageDetail = {
+static struct http_resource_detail_static pageDetail /**< Static resource descriptor for the embedded page. */ = {
     .common = { .type = HTTP_RESOURCE_TYPE_STATIC, .bitmask_of_supported_http_methods = BIT(HTTP_GET),
                 .content_type = "text/html; charset=utf-8" },
     .static_data = page,
     .static_data_len = sizeof(page) - 1,
 };
 
+/** Reboots after a successful topic update has been returned to the browser. */
 static void rebootWork(struct k_work *work)
 {
     ARG_UNUSED(work);
     sys_reboot(SYS_REBOOT_COLD);
 }
-K_WORK_DELAYABLE_DEFINE(rebootTimer, rebootWork);
+K_WORK_DELAYABLE_DEFINE(rebootTimer, rebootWork); /**< Delayed reboot scheduled after topic changes. */
 
+/** Replaces the web status snapshot while preserving the latest command result. */
 void Strip_webSetStatus(const Strip_web_status_t *status)
 {
     k_mutex_lock(&webStatusMutex, K_FOREVER);
@@ -108,11 +110,13 @@ void Strip_webSetStatus(const Strip_web_status_t *status)
     k_mutex_unlock(&webStatusMutex);
 }
 
+/** Removes one pending light command without waiting for the HTTP client. */
 bool Strip_webTakeCommand(Strip_web_command_t *command)
 {
     return k_msgq_get(&webCommands, command, K_NO_WAIT) == 0;
 }
 
+/** Records the completion result associated with a queued web command. */
 void Strip_webCompleteCommand(uint32_t id, int result)
 {
     k_mutex_lock(&webStatusMutex, K_FOREVER);
@@ -121,13 +125,14 @@ void Strip_webCompleteCommand(uint32_t id, int result)
     k_mutex_unlock(&webStatusMutex);
 }
 
+/** Serializes the latest status snapshot as the web API JSON response. */
 static int statusHandler(struct http_client_ctx *client, enum http_transaction_status status,
                          const struct http_request_ctx *request, struct http_response_ctx *response, void *data)
 {
-    static char body[WEB_STATUS_CAPACITY];
+    static char body[WEB_STATUS_CAPACITY]; /**< Shared response buffer for the single HTTP client. */
     Strip_web_status_t snapshot;
     char rootHex[2 * STRIP_TOPIC_ROOT_CAPACITY - 1];
-    static const char hex[] = "0123456789abcdef";
+    static const char hex[] = "0123456789abcdef"; /**< Lowercase hexadecimal digits for topic encoding. */
     int length;
     ARG_UNUSED(client);
     ARG_UNUSED(request);
@@ -170,22 +175,22 @@ static int statusHandler(struct http_client_ctx *client, enum http_transaction_s
     return 0;
 }
 
-static struct http_resource_detail_dynamic statusDetail = {
+static struct http_resource_detail_dynamic statusDetail /**< Dynamic GET resource for /api/status. */ = {
     .common = { .type = HTTP_RESOURCE_TYPE_DYNAMIC, .bitmask_of_supported_http_methods = BIT(HTTP_GET),
                 .content_type = "application/json" },
     .cb = statusHandler,
 };
 
-/* One HTTP client is permitted, so fragmented request data belongs to a single transaction. */
+/** Handles authorized fragmented POST requests for light or topic updates. */
 static int actionHandler(struct http_client_ctx *client, enum http_transaction_status status,
                          const struct http_request_ctx *request, struct http_response_ctx *response, void *data)
 {
-    static char body[WEB_BODY_CAPACITY];
-    static char reply[128];
-    static size_t length;
-    static bool authorized;
-    static bool tooLong;
-    static bool restartAfterResponse;
+    static char body[WEB_BODY_CAPACITY]; /**< Accumulates one fragmented POST body. */
+    static char reply[128]; /**< Response text retained until the HTTP transaction completes. */
+    static size_t length; /**< Number of request bytes accumulated so far. */
+    static bool authorized; /**< True when the required request header was present. */
+    static bool tooLong; /**< True when the accumulated request exceeds body capacity. */
+    static bool restartAfterResponse; /**< Requests a reboot after a successful topic response. */
     bool topicAction = data != NULL;
     int result = 0;
     ARG_UNUSED(client);
@@ -283,24 +288,25 @@ static int actionHandler(struct http_client_ctx *client, enum http_transaction_s
     return 0;
 }
 
-static struct http_resource_detail_dynamic lightDetail = {
+static struct http_resource_detail_dynamic lightDetail /**< Dynamic POST resource for /api/light. */ = {
     .common = { .type = HTTP_RESOURCE_TYPE_DYNAMIC, .bitmask_of_supported_http_methods = BIT(HTTP_POST),
                 .content_type = "application/json" },
     .cb = actionHandler,
 };
-static struct http_resource_detail_dynamic topicDetail = {
+static struct http_resource_detail_dynamic topicDetail /**< Dynamic POST resource for /api/topic. */ = {
     .common = { .type = HTTP_RESOURCE_TYPE_DYNAMIC, .bitmask_of_supported_http_methods = BIT(HTTP_POST),
                 .content_type = "text/plain" },
     .cb = actionHandler,
     .user_data = &webPort,
 };
 
-HTTP_SERVICE_DEFINE(stripWebService, NULL, &webPort, 1, 2, NULL, NULL, NULL);
-HTTP_RESOURCE_DEFINE(stripPage, stripWebService, "/", &pageDetail);
-HTTP_RESOURCE_DEFINE(stripStatus, stripWebService, "/api/status", &statusDetail);
-HTTP_RESOURCE_DEFINE(stripLight, stripWebService, "/api/light", &lightDetail);
-HTTP_RESOURCE_DEFINE(stripTopic, stripWebService, "/api/topic", &topicDetail);
+HTTP_SERVICE_DEFINE(stripWebService, NULL, &webPort, 1, 2, NULL, NULL, NULL); /**< Embedded HTTP service. */
+HTTP_RESOURCE_DEFINE(stripPage, stripWebService, "/", &pageDetail); /**< Serves the control page at /. */
+HTTP_RESOURCE_DEFINE(stripStatus, stripWebService, "/api/status", &statusDetail); /**< Serves status JSON. */
+HTTP_RESOURCE_DEFINE(stripLight, stripWebService, "/api/light", &lightDetail); /**< Accepts light-control POSTs. */
+HTTP_RESOURCE_DEFINE(stripTopic, stripWebService, "/api/topic", &topicDetail); /**< Accepts topic-setting POSTs. */
 
+/** Starts the embedded HTTP server. */
 int Strip_webStart(void)
 {
     return http_server_start();

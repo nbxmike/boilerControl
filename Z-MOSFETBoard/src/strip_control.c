@@ -10,31 +10,33 @@
 
 #define STRIP_SCALAR_CAPACITY 64 /* Maximum decoded scalar length including NUL. */
 
-const Strip_state_t Strip_startupState = {
+const Strip_state_t Strip_startupState /**< Startup target restored after every reboot. */ = {
     .power = true,
     .brightness = STRIP_BRIGHTNESS_DEFAULT,
     .colorTemp = STRIP_COLOR_TEMP_MAX,
 };
 
-static const char *const commandFormats[STRIP_COMMAND_TOPIC_COUNT] = {
+static const char *const commandFormats[STRIP_COMMAND_TOPIC_COUNT] /**< MQTT command topic format strings. */ = {
     "cmnd/%s/POWER", "cmnd/%s/SET", "cmnd/%s/brightness", "cmnd/%s/brightnessWithOnOff",
     "cmnd/%s/colorTemp", "cmnd/%s/colorTempWithOnOff", "cmnd/%s/Backlog0", "cmnd/%s/STATE",
     "lights/%s/set",
 };
 
-static const char *const canonicalCommands[STRIP_COMMAND_TOPIC_COUNT] = {
+static const char *const canonicalCommands[STRIP_COMMAND_TOPIC_COUNT] /**< Canonical command topic names. */ = {
     STRIP_COMMAND_PREFIX "POWER", STRIP_COMMAND_PREFIX "SET", STRIP_COMMAND_PREFIX "brightness",
     STRIP_COMMAND_PREFIX "brightnessWithOnOff", STRIP_COMMAND_PREFIX "colorTemp",
     STRIP_COMMAND_PREFIX "colorTempWithOnOff", STRIP_COMMAND_PREFIX "Backlog0", STRIP_COMMAND_PREFIX "STATE",
     STRIP_HA_COMMAND,
 };
 
+/** Formats one root-based topic and rejects output that exceeds its destination. */
 static int formatTopic(char *destination, size_t capacity, const char *format, const char *root)
 {
     int length = snprintf(destination, capacity, format, root);
     return (length < 0 || (size_t)length >= capacity) ? -ENOSPC : 0;
 }
 
+/** Checks that a topic root is nonempty, bounded, and safe for MQTT topic paths. */
 bool Strip_validTopicRoot(const char *root)
 {
     if (root == NULL)
@@ -58,6 +60,7 @@ bool Strip_validTopicRoot(const char *root)
     return true;
 }
 
+/** Builds all command, state, discovery, and manual-flag topics for a root. */
 int Strip_buildTopics(Strip_topics_t *topics, const char *root)
 {
     if (topics == NULL || !Strip_validTopicRoot(root))
@@ -99,6 +102,7 @@ int Strip_buildTopics(Strip_topics_t *topics, const char *root)
     return 0;
 }
 
+/** Parses the web form's power, brightness, and color-temperature fields. */
 int Strip_parseWebLight(const char *text, Strip_state_t *state)
 {
     Strip_state_t candidate = { 0 };
@@ -152,6 +156,7 @@ int Strip_parseWebLight(const char *text, Strip_state_t *state)
     return 0;
 }
 
+/** Maps an exact configured command topic to its canonical command topic. */
 const char *Strip_canonicalCommand(const Strip_topics_t *topics, const char *topic)
 {
     if (topics == NULL || topic == NULL)
@@ -168,7 +173,7 @@ const char *Strip_canonicalCommand(const Strip_topics_t *topics, const char *top
     return NULL;
 }
 
-/* Trim scalar commands and JSON string values without mutating the caller's source span. */
+/** Trims a borrowed scalar span into a bounded NUL-terminated destination. */
 static int scalarText(const char *source, /**< Borrowed scalar span. */
                       size_t length, /**< Number of bytes in the span. */
                       char *text, /**< Destination scalar buffer. */
@@ -192,6 +197,7 @@ static int scalarText(const char *source, /**< Borrowed scalar span. */
     return 0;
 }
 
+/** Compares a command string with an uppercase keyword without case sensitivity. */
 static bool equalIgnoreCase(const char *left, /**< Trimmed command text. */
                             const char *right) /**< Comparison text, uppercase. */
 {
@@ -207,6 +213,7 @@ static bool equalIgnoreCase(const char *left, /**< Trimmed command text. */
     return *left == *right;
 }
 
+/** Parses supported ON/OFF, true/false, yes/no, and numeric boolean spellings. */
 static int booleanText(const char *text, /**< Trimmed sample-compatible boolean text. */
                        bool *value) /**< Decoded power value. */
 {
@@ -225,7 +232,7 @@ static int booleanText(const char *text, /**< Trimmed sample-compatible boolean 
     return -EINVAL;
 }
 
-/* Match Python int(float(value)): truncate towards zero, then clamp, but reject non-finite input. */
+/** Parses a finite decimal value, truncates it, and clamps it to the accepted range. */
 static int numericText(const char *text, /**< Trimmed decimal numeric text. */
                        uint16_t minimum, /**< Accepted lower endpoint. */
                        uint16_t maximum, /**< Accepted upper endpoint. */
@@ -260,14 +267,14 @@ static int numericText(const char *text, /**< Trimmed decimal numeric text. */
     return 0;
 }
 
-/* JSON keys are compared exactly; the key span is not NUL-terminated, so compare by length. */
+/** Compares a borrowed, non-NUL-terminated JSON key with an expected name. */
 static bool keyMatches(const struct json_obj_key_value *member, /**< Borrowed key/value from Zephyr's JSON walker. */
                        const char *name) /**< Expected lowercase command field name. */
 {
     return (member->key_len == strlen(name)) && (strncmp(member->key, name, member->key_len) == 0);
 }
 
-/* The Zephyr walker tolerates omitted commas; reject them before accepting an application command. */
+/** Enforces required JSON separators while advancing the Zephyr object walker. */
 static int nextMember(struct json_obj *object, /**< Initialized Zephyr JSON object walker. */
                       struct json_obj_key_value *member, /**< Next borrowed member or closing brace. */
                       const char **cursor, /**< End of previous value, or start of the object. */
@@ -319,6 +326,7 @@ static int nextMember(struct json_obj *object, /**< Initialized Zephyr JSON obje
     return 0;
 }
 
+/** Copies a supported JSON scalar token into a bounded text buffer. */
 static int tokenText(const struct json_token *token, /**< Raw scalar token supplied by Zephyr. */
                      char *text, /**< Decoded scalar buffer. */
                      size_t capacity) /**< Buffer bytes including NUL. */
@@ -331,7 +339,7 @@ static int tokenText(const struct json_token *token, /**< Raw scalar token suppl
     return scalarText(token->start, (size_t)(token->end - token->start), text, capacity);
 }
 
-/* Decode color.temp separately; a top-level color_temp always takes precedence regardless of order. */
+/** Finds a nested color.temp value, leaving precedence to the top-level field. */
 static int nestedTemperature(const struct json_token *token, /**< Complete raw color object span. */
                              struct json_token *temperature, /**< Last nested temp token when supplied. */
                              bool *present) /**< Whether a nested temp field was found. */
@@ -363,7 +371,7 @@ static int nestedTemperature(const struct json_token *token, /**< Complete raw c
     return result;
 }
 
-/* Collect fields first, then validate all of them before exposing an updated candidate state. */
+/** Parses supported JSON fields and commits only a fully validated candidate. */
 static int jsonCommand(char *payload, /**< Mutable JSON object payload. */
                        size_t length, /**< JSON span length. */
                        Strip_command_t *command) /**< Candidate state initialized from current settings. */
@@ -484,6 +492,7 @@ static int jsonCommand(char *payload, /**< Mutable JSON object payload. */
                : -ENOTSUP;
 }
 
+/** Parses a bounded unsigned integer used by Tasmota-compatible commands. */
 static int tasmotaInteger(const char *text, uint16_t minimum, uint16_t maximum, uint16_t *value)
 {
     unsigned long number = 0;
@@ -503,7 +512,7 @@ static int tasmotaInteger(const char *text, uint16_t minimum, uint16_t maximum, 
     return 0;
 }
 
-/* Backlog0 is an atomic light update, with one-shot Fade2/Speed2 prefixes per light command. */
+/** Parses an atomic Backlog0 update with optional one-command fade settings. */
 static int tasmotaBacklog(char *payload, Strip_command_t *command)
 {
     char *entry = payload;
@@ -596,6 +605,7 @@ static int tasmotaBacklog(char *payload, Strip_command_t *command)
     return actionable ? 0 : -ENOTSUP;
 }
 
+/** Parses one MQTT command into a candidate state without partial updates. */
 int Strip_parseCommand(const char *topic, /**< MQTT command topic. */
                        char *payload, /**< NUL-terminated command payload. */
                        size_t length, /**< Payload bytes excluding terminator. */
@@ -687,6 +697,7 @@ int Strip_parseCommand(const char *topic, /**< MQTT command topic. */
     return result;
 }
 
+/** Converts brightness and mireds into constant-total-duty warm/cool PWM pulses. */
 Strip_pwm_t Strip_computePwm(const Strip_state_t *state, /**< Validated light settings. */
                              uint32_t periodNs) /**< Hardware period in nanoseconds. */
 {
@@ -709,6 +720,7 @@ Strip_pwm_t Strip_computePwm(const Strip_state_t *state, /**< Validated light se
     return pulses;
 }
 
+/** Interpolates warm and cool PWM pulses at the supplied monotonic time. */
 Strip_pwm_t Strip_fadePwm(const Strip_fade_t *fade, int64_t nowMs)
 {
     Strip_pwm_t pulses = fade->start;
@@ -726,6 +738,7 @@ Strip_pwm_t Strip_fadePwm(const Strip_fade_t *fade, int64_t nowMs)
     return pulses;
 }
 
+/** Formats the retained POWER/Dimmer/CT JSON state used by existing automations. */
 int Strip_formatTasmotaState(const Strip_state_t *state, char *payload, size_t capacity)
 {
     unsigned int dimmer = (state->brightness * 100U + STRIP_BRIGHTNESS_MAX / 2U) / STRIP_BRIGHTNESS_MAX;

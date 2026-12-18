@@ -8,17 +8,17 @@
 
 LOG_MODULE_REGISTER(strip_hardware, LOG_LEVEL_INF);
 
-static const struct pwm_dt_spec warmOutput = PWM_DT_SPEC_GET(DT_NODELABEL(warm_output)); /**< Warm gate PWM. */
-static const struct pwm_dt_spec coolOutput = PWM_DT_SPEC_GET(DT_NODELABEL(cool_output)); /**< Cool gate PWM. */
-static const struct gpio_dt_spec unusedOutputs[] = /**< Unused gates explicitly configured inactive. */
+static const struct pwm_dt_spec warmOutput = PWM_DT_SPEC_GET(DT_NODELABEL(warm_output)); /**< Warm-white gate PWM. */
+static const struct pwm_dt_spec coolOutput = PWM_DT_SPEC_GET(DT_NODELABEL(cool_output)); /**< Cool-white gate PWM. */
+static const struct gpio_dt_spec unusedOutputs[] = /**< Unused gates configured inactive during initialization. */
     {
         GPIO_DT_SPEC_GET(DT_NODELABEL(unused_output_3), gpios),
         GPIO_DT_SPEC_GET(DT_NODELABEL(unused_output_4), gpios),
     };
-static bool hardwareReady; /**< Both active channels and unused gates have initialized successfully. */
-static Strip_pwm_t appliedPulses;
-static Strip_fade_t outputFade;
-static bool fading;
+static bool hardwareReady; /**< True after active PWM and unused GPIOs initialize successfully. */
+static Strip_pwm_t appliedPulses; /**< Last PWM frame successfully applied to both channels. */
+static Strip_fade_t outputFade; /**< Active transition endpoints and timing. */
+static bool fading; /**< True while outputFade is being applied over time. */
 
 BUILD_ASSERT((ARRAY_SIZE(unusedOutputs) + STRIP_ACTIVE_OUTPUT_COUNT) == STRIP_NUMBER_OF_MOSFETS,
              "X4 gate mapping is incomplete");
@@ -38,7 +38,7 @@ BUILD_ASSERT((STRIP_STATUS_LED_GPIO != STRIP_WARM_GPIO) && (STRIP_STATUS_LED_GPI
                  (STRIP_STATUS_LED_GPIO != STRIP_UNUSED_3_GPIO) && (STRIP_STATUS_LED_GPIO != STRIP_UNUSED_4_GPIO),
              "Status LED must not share a MOSFET GPIO");
 
-/* Try both off operations even when one fails; never leave the second channel unattempted. */
+/** Attempts to disable both PWM channels and records each successful shutdown. */
 static int outputsOff(void)
 {
     int warmResult = pwm_set_dt(&warmOutput, warmOutput.period, 0); /**< Warm gate shutdown result. */
@@ -59,6 +59,7 @@ static int outputsOff(void)
     return (warmResult < 0) ? warmResult : coolResult;
 }
 
+/** Verifies PWM/GPIO devices and initializes all MOSFET outputs safely. */
 int Strip_hardwareInit(void)
 {
     int result = 0; /**< Device initialization status. */
@@ -91,6 +92,7 @@ int Strip_hardwareInit(void)
     return 0;
 }
 
+/** Applies a two-channel PWM frame while reducing duty before increasing it. */
 static int setPwm(Strip_pwm_t pulses)
 {
     int result = 0; /**< PWM driver result. */
@@ -129,6 +131,7 @@ static int setPwm(Strip_pwm_t pulses)
     return result;
 }
 
+/** Applies a PWM frame and cancels any fade after a driver error. */
 static int applyPwm(Strip_pwm_t pulses)
 {
     if (!hardwareReady)
@@ -146,6 +149,7 @@ static int applyPwm(Strip_pwm_t pulses)
     return 0;
 }
 
+/** Starts an immediate or timed transition to a validated light state. */
 int Strip_hardwareTransition(const Strip_state_t *state, uint32_t durationMs, int64_t nowMs)
 {
     if (!hardwareReady || (state == NULL))
@@ -166,11 +170,13 @@ int Strip_hardwareTransition(const Strip_state_t *state, uint32_t durationMs, in
     return applyPwm(Strip_fadePwm(&outputFade, nowMs));
 }
 
+/** Applies a light state immediately without a fade. */
 int Strip_hardwareApply(const Strip_state_t *state)
 {
     return Strip_hardwareTransition(state, 0, 0);
 }
 
+/** Advances the active fade and attempts its final target after PWM errors. */
 void Strip_hardwareUpdate(int64_t nowMs)
 {
     if (!fading)

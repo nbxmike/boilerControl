@@ -1,5 +1,5 @@
 #ifndef STRIP_WEB_H
-#define STRIP_WEB_H
+#define STRIP_WEB_H /* Prevent repeated inclusion. */
 
 #include "strip_control.h"
 
@@ -27,9 +27,13 @@ typedef struct
     Strip_state_t state;
 } Strip_web_command_t;
 
+/** Starts the embedded HTTP service and its registered resources. */
 int Strip_webStart(void);
+/** Replaces the web status snapshot while preserving the command result. */
 void Strip_webSetStatus(const Strip_web_status_t *status);
+/** Takes a pending light command without blocking the caller. */
 bool Strip_webTakeCommand(Strip_web_command_t *command);
+/** Records the completion result for a queued light command. */
 void Strip_webCompleteCommand(uint32_t id, int result);
 
 #endif

@@ -1,0 +1,32 @@
+{
+    "folders": [
+        {
+            "name": "Z-Thread-CCT",
+            "path": "."
+        }
+    ],
+    "settings": {
+        "editor.insertSpaces": true,
+        "editor.tabSize": 4,
+        "C_Cpp.default.compileCommands": "${workspaceFolder}\\build\\compile_commands.json",
+        "files.associations": {
+            "*.overlay": "dts",
+            "*.conf": "properties"
+        },
+        "files.exclude": {
+            "**/.venv": true
+        },
+        "search.exclude": {
+            "**/build*": true,
+            "**/.venv": true
+        }
+    },
+    "extensions": {
+        "recommendations": [
+            "ms-vscode.cpptools",
+            "ms-vscode.cmake-tools",
+            "trond-snekvik.devicetree",
+            "xaver.clang-format"
+        ]
+    }
+}

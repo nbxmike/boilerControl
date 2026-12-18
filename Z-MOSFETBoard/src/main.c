@@ -23,60 +23,61 @@
 
 LOG_MODULE_REGISTER(cct_led_strip, LOG_LEVEL_INF);
 
-#define STRIP_MQTT_BUFFER_SIZE 1024 /* MQTT encode/decode storage including topic and packet overhead. */
-#define STRIP_STATE_CAPACITY 384 /* JSON state publication capacity. */
-#define STRIP_TIME_CAPACITY 32 /* Quoted ISO-8601 UTC timestamp capacity. */
-#define STRIP_TIME_STACK_SIZE 4096 /* Independent SNTP worker stack bytes. */
-#define STRIP_TIME_THREAD_PRIORITY 8 /* Lower priority than command processing. */
-#define STRIP_SUBSCRIPTION_ID 1 /* Packet identifier for the command subscription request. */
-#define STRIP_REBOOT_DELAY_SECONDS 1 /* Allow time for startup failure logs before reboot. */
+#define STRIP_MQTT_BUFFER_SIZE 1024 /* MQTT packet buffer capacity, including protocol overhead. */
+#define STRIP_STATE_CAPACITY 384 /* Maximum retained state JSON size. */
+#define STRIP_TIME_CAPACITY 32 /* Quoted ISO-8601 timestamp capacity. */
+#define STRIP_TIME_STACK_SIZE 4096 /* Stack size for the SNTP worker. */
+#define STRIP_TIME_THREAD_PRIORITY 8 /* SNTP worker priority. */
+#define STRIP_SUBSCRIPTION_ID 1 /* MQTT command subscription packet ID. */
+#define STRIP_REBOOT_DELAY_SECONDS 1 /* Delay before rebooting after startup errors. */
 
-static const int retryMs = 5000; /**< Wi-Fi and MQTT reconnect backoff in milliseconds. */
-static const int pollMs = 50; /**< Maximum healthy-session delay before servicing manual flags. */
-static const int handshakeMs = 10000; /**< CONNACK, SUBACK and PINGRESP timeout in milliseconds. */
-static const int payloadTimeoutMs = 1000; /**< Maximum wait for a complete fragmented command. */
+static const int retryMs = 5000; /**< Retry interval for Wi-Fi, MQTT topics, and OLED initialization. */
+static const int pollMs = 50; /**< Maximum wait between healthy MQTT service iterations. */
+static const int handshakeMs = 10000; /**< MQTT connection, subscription, and ping timeout. */
+static const int payloadTimeoutMs = 1000; /**< Maximum wait for a complete command payload. */
 static const int wifiTimeoutSeconds = 10; /**< Wi-Fi association request timeout. */
-static const int wifiRecoveryMs = 30000; /**< Bound association plus DHCP even if the driver ignores its timeout. */
+static const int wifiRecoveryMs = 30000; /**< Wi-Fi association/DHCP recovery deadline. */
 static const int ssidMaxBytes = 32; /**< Maximum supported Wi-Fi SSID length. */
 static const int passwordMinBytes = 8; /**< Minimum WPA2 passphrase length. */
 static const int passwordMaxBytes = 63; /**< Maximum WPA2 passphrase length. */
-static const int sntpTimeoutMs = 1000; /**< Time query timeout, isolated from MQTT processing. */
-static const int sntpRetryMs = 10000; /**< Retry interval after a failed time query. */
-static const int sntpRefreshMs = 3600000; /**< Refresh synchronized UTC once per hour. */
-static const int millisecondsPerSecond = 1000; /**< Uptime-to-UTC conversion scale. */
-static const size_t isoTimeBytes = 20; /**< Expected length of YYYY-MM-DDTHH:MM:SSZ. */
+static const int sntpTimeoutMs = 1000; /**< Timeout for an individual SNTP query. */
+static const int sntpRetryMs = 10000; /**< Delay after a failed SNTP query. */
+static const int sntpRefreshMs = 3600000; /**< Delay between successful SNTP refreshes. */
+static const int millisecondsPerSecond = 1000; /**< Seconds-to-milliseconds conversion factor. */
+static const size_t isoTimeBytes = 20; /**< Length of YYYY-MM-DDTHH:MM:SSZ. */
 
-static struct net_if *wifiInterface; /**< ESP32 station interface, assigned before installing callbacks. */
-static struct net_mgmt_event_callback wifiCallback; /**< Wi-Fi link-event callback registration. */
-static atomic_t wifiConnected; /**< Link association status shared with callback and time worker. */
-static int64_t wifiRecoveryDeadlineMs; /**< Main-thread deadline for recovering a link without a usable lease. */
-static struct mqtt_client mqttClient; /**< MQTT session owned exclusively by the main thread. */
-static struct sockaddr_in brokerAddress; /**< Resolved IPv4 address and TCP port. */
-static bool brokerResolved;
-static Strip_topics_t stripTopics;
-static bool topicInitFailed;
-static char configuredTopicRoot[STRIP_TOPIC_ROOT_CAPACITY];
-static bool configuredTopicRootAvailable;
-static char discoveryPayload[1024];
+static struct net_if *wifiInterface; /**< Wi-Fi station interface used for DHCP and address queries. */
+static struct net_mgmt_event_callback wifiCallback; /**< Registered Wi-Fi link-event callback. */
+static atomic_t wifiConnected; /**< Wi-Fi association state shared with callbacks and SNTP. */
+static int64_t wifiRecoveryDeadlineMs; /**< Main-loop deadline for recovering stalled Wi-Fi/DHCP. */
+static struct mqtt_client mqttClient; /**< MQTT client state owned by the main thread. */
+static struct sockaddr_in brokerAddress; /**< Resolved MQTT broker IPv4 address and port. */
+static bool brokerResolved; /**< True when brokerAddress contains a successful DNS result. */
+static Strip_topics_t stripTopics; /**< MQTT topics built from the loaded topic root. */
+static bool topicInitFailed; /**< True when topic loading/building needs another attempt. */
+static char configuredTopicRoot[STRIP_TOPIC_ROOT_CAPACITY]; /**< Persisted topic root for web status. */
+static bool configuredTopicRootAvailable; /**< True when configuredTopicRoot holds a loaded value. */
+static char discoveryPayload[1024]; /**< Cached Home Assistant discovery payload. */
 static uint8_t mqttRx[STRIP_MQTT_BUFFER_SIZE]; /**< MQTT packet receive storage. */
 static uint8_t mqttTx[STRIP_MQTT_BUFFER_SIZE]; /**< MQTT packet transmit storage. */
-static bool mqttConnected; /**< Broker has accepted the current MQTT session. */
-static bool mqttSubscribed; /**< Broker has accepted all requested command topics. */
-static bool mqttReady; /**< MQTT connection and application setup are fully operational. */
-static bool statusDisplayReady; /**< OLED initialization succeeded and remains usable. */
-static int64_t nextStatusDisplayInitMs;
-static int sessionError; /**< Callback error propagated to the main network loop. */
-static int64_t pingDeadlineMs; /**< Deadline for an outstanding keepalive response, or zero. */
-static Strip_state_t lightState; /**< Accepted target settings; PWM may still be fading towards them. */
-static int64_t manualDeadlines[Strip_fieldCount]; /**< Per-field manual flag expiration, zero when inactive. */
+static bool mqttConnected; /**< True when the broker accepts the current connection. */
+static bool mqttSubscribed; /**< True when all command subscriptions are accepted. */
+static bool mqttReady; /**< True when MQTT setup is complete and application traffic can proceed. */
+static bool statusDisplayReady; /**< True when the OLED is initialized and usable. */
+static int64_t nextStatusDisplayInitMs; /**< Main-loop time for the next OLED initialization retry. */
+static int sessionError; /**< Latest MQTT callback/session error consumed by the main loop. */
+static int64_t pingDeadlineMs; /**< Outstanding MQTT ping deadline, or zero when none. */
+static Strip_state_t lightState; /**< Accepted light target; PWM may still be fading to it. */
+static int64_t manualDeadlines[Strip_fieldCount]; /**< Expiration time per manual MQTT flag; zero if inactive. */
 
-K_MUTEX_DEFINE(clockMutex); /**< Protects the coherent UTC/uptime anchor shared with the time worker. */
-static uint64_t utcAnchorSeconds; /**< SNTP UTC seconds at the most recent successful query. */
-static int64_t utcAnchorUptimeMs; /**< Local monotonic time corresponding to the UTC anchor. */
-static bool utcSynchronized; /**< A valid wall clock has been obtained; never fabricate epoch timestamps. */
-static int ntpResult;
-static int timestampJson(char *destination, size_t capacity);
+K_MUTEX_DEFINE(clockMutex); /**< Protects the synchronized UTC anchor shared with the SNTP worker. */
+static uint64_t utcAnchorSeconds; /**< UTC seconds from the most recent successful SNTP query. */
+static int64_t utcAnchorUptimeMs; /**< Monotonic uptime corresponding to utcAnchorSeconds. */
+static bool utcSynchronized; /**< True after a real synchronized UTC value is available. */
+static int ntpResult; /**< Latest SNTP status shown in web status. */
+static int timestampJson(char *destination, size_t capacity); /**< Formats synchronized UTC as JSON. */
 
+/** Returns whether Wi-Fi is associated and has a usable preferred IPv4 address. */
 static bool networkReady(void)
 {
     const struct in_addr *address = NULL; /**< Preferred leased IPv4 address. */
@@ -89,6 +90,7 @@ static bool networkReady(void)
     return (address != NULL) && !net_ipv4_is_addr_unspecified(address);
 }
 
+/** Initializes the OLED and schedules another attempt if it is unavailable. */
 static void initStatusDisplay(void)
 {
     int result = Strip_statusDisplayInit();
@@ -106,6 +108,7 @@ static void initStatusDisplay(void)
     }
 }
 
+/** Refreshes OLED network and light status, retrying initialization when needed. */
 static void updateStatusDisplay(void)
 {
     const struct in_addr *address = NULL; /**< Preferred leased IPv4 address. */
@@ -157,7 +160,7 @@ static void updateStatusDisplay(void)
     }
 }
 
-/* Association is not IP readiness: start DHCP only after success and discard stale leases on link loss. */
+/** Tracks Wi-Fi link events and starts or stops DHCP to match association state. */
 static void wifiEvent(struct net_mgmt_event_callback *callback, /**< Callback carrying the association result. */
                       uint64_t event, /**< Wi-Fi event identifier. */
                       struct net_if *iface) /**< Event source interface. */
@@ -189,7 +192,7 @@ static void wifiEvent(struct net_mgmt_event_callback *callback, /**< Callback ca
     }
 }
 
-/* SNTP runs independently so a failed time server cannot stall PWM commands or five-second flags. */
+/** Synchronizes wall time independently so SNTP delays cannot block control work. */
 static void timeWorker(void *unused1, /**< Unused Zephyr thread argument. */
                        void *unused2, /**< Unused Zephyr thread argument. */
                        void *unused3) /**< Unused Zephyr thread argument. */
@@ -228,6 +231,7 @@ static void timeWorker(void *unused1, /**< Unused Zephyr thread argument. */
     }
 }
 
+/** Loads the persisted topic root and prepares MQTT topics and discovery JSON. */
 static int initTopics(void)
 {
     char root[STRIP_TOPIC_ROOT_CAPACITY];
@@ -259,6 +263,7 @@ static int initTopics(void)
     return (length < 0 || (size_t)length >= sizeof(discoveryPayload)) ? -ENOSPC : 0;
 }
 
+/** Publishes a current snapshot of network, MQTT, light, and time status to the web UI. */
 static void updateWebStatus(void)
 {
     Strip_web_status_t status = { 0 };
@@ -310,9 +315,9 @@ static void updateWebStatus(void)
 }
 
 K_THREAD_DEFINE(timeThread, STRIP_TIME_STACK_SIZE, timeWorker, NULL, NULL, NULL, STRIP_TIME_THREAD_PRIORITY, 0,
-                SYS_FOREVER_MS); /**< Started after network setup. */
+                SYS_FOREVER_MS); /**< SNTP worker thread, started by main after network setup. */
 
-/* Return a JSON timestamp literal, including quotes, or explicit null before time is available. */
+/** Formats synchronized UTC as a quoted JSON timestamp, or null until synchronized. */
 static int timestampJson(char *destination, /**< JSON timestamp destination. */
                          size_t capacity) /**< Destination bytes including terminator. */
 {
@@ -342,7 +347,8 @@ static int timestampJson(char *destination, /**< JSON timestamp destination. */
     return ((length < 0) || ((size_t)length >= capacity)) ? -ENOSPC : 0;
 }
 
-static struct mqtt_utf8 mqttText(const char *text) /**< NUL-terminated text whose lifetime spans the MQTT call. */
+/** Creates an MQTT UTF-8 view over text that remains valid for the MQTT call. */
+static struct mqtt_utf8 mqttText(const char *text)
 {
     struct mqtt_utf8 view = /**< Length-delimited MQTT UTF-8 view. */
         {
@@ -352,6 +358,7 @@ static struct mqtt_utf8 mqttText(const char *text) /**< NUL-terminated text whos
     return view;
 }
 
+/** Publishes a retained QoS 0 text or JSON value to an MQTT topic. */
 static int publishText(const char *topic, /**< Retained publication topic. */
                        const char *payload) /**< NUL-terminated text or JSON payload. */
 {
@@ -365,7 +372,7 @@ static int publishText(const char *topic, /**< Retained publication topic. */
     return mqtt_publish(&mqttClient, &publication);
 }
 
-/* Publish target settings once per command, not intermediate fade frames that look like manual changes. */
+/** Publishes the accepted light state and related retained MQTT state topics. */
 static int publishState(void)
 {
     char number[STRIP_TIME_CAPACITY]; /**< Decimal brightness or mired text. */
@@ -424,6 +431,7 @@ static int publishState(void)
     return result;
 }
 
+/** Publishes OFF for manual flags whose five-second hold period has expired. */
 static int clearExpiredFlags(void)
 {
     const int64_t nowMs = k_uptime_get(); /**< Monotonic manual flag time base. */
@@ -443,6 +451,7 @@ static int clearExpiredFlags(void)
     return 0;
 }
 
+/** Applies queued web light commands and publishes their MQTT state changes. */
 static int processWebCommands(void)
 {
     Strip_web_command_t command;
@@ -485,7 +494,7 @@ static int processWebCommands(void)
     return 0;
 }
 
-/* Consume a complete fragmented payload before reading the next MQTT packet or acknowledging QoS 1. */
+/** Reads the full fragmented MQTT payload before processing another packet. */
 static int readPayload(char *payload, /**< Receive storage sized for the announced payload. */
                        size_t length) /**< Exact bytes to consume from the MQTT stream. */
 {
@@ -533,7 +542,8 @@ static int readPayload(char *payload, /**< Receive storage sized for the announc
     return 0;
 }
 
-static void receiveCommand(const struct mqtt_publish_param *publication) /**< Incoming topic, QoS and payload length. */
+/** Validates and applies one MQTT command, then acknowledges QoS 1 input. */
+static void receiveCommand(const struct mqtt_publish_param *publication)
 {
     char topic[STRIP_TOPIC_CAPACITY]; /**< Copied topic, protected from MQTT RX buffer reuse. */
     char payload[STRIP_COMMAND_CAPACITY + 1]; /**< Complete bounded command and NUL terminator. */
@@ -612,6 +622,7 @@ static void receiveCommand(const struct mqtt_publish_param *publication) /**< In
     }
 }
 
+/** Updates session state and dispatches incoming events from the MQTT client. */
 static void mqttEvent(struct mqtt_client *client, /**< MQTT callback source. */
                       const struct mqtt_evt *event) /**< Decoded broker event. */
 {
@@ -664,6 +675,7 @@ static void mqttEvent(struct mqtt_client *client, /**< MQTT callback source. */
     }
 }
 
+/** Polls the MQTT socket, processes packets, and services keepalive and timers. */
 static int serviceMqttCore(void)
 {
     struct zsock_pollfd socket = /**< MQTT socket readiness and error flags. */
@@ -722,6 +734,7 @@ static int serviceMqttCore(void)
     return clearExpiredFlags();
 }
 
+/** Services MQTT and web commands, then refreshes status snapshots. */
 static int serviceMqtt(void)
 {
     int result = serviceMqttCore(); /**< MQTT progress or failure status. */
@@ -741,7 +754,8 @@ static int serviceMqtt(void)
     return result;
 }
 
-static int waitFor(const bool *ready) /**< Connection or subscription flag set by MQTT callbacks. */
+/** Services MQTT until a callback sets ready or the handshake times out. */
+static int waitFor(const bool *ready)
 {
     const int64_t deadlineMs = k_uptime_get() + handshakeMs; /**< Handshake timeout. */
 
@@ -760,6 +774,7 @@ static int waitFor(const bool *ready) /**< Connection or subscription flag set b
     return 0;
 }
 
+/** Resolves the configured MQTT host to the broker's IPv4 address. */
 static int resolveBroker(void)
 {
     struct zsock_addrinfo hints = /**< Request an IPv4 TCP broker address. */
@@ -790,6 +805,7 @@ static int resolveBroker(void)
     return 0;
 }
 
+/** Connects, subscribes, publishes initial state, and services one MQTT session. */
 static int mqttSession(void)
 {
     struct mqtt_utf8 username = mqttText(CONFIG_STRIP_MQTT_USERNAME); /**< Optional broker username. */
@@ -885,6 +901,7 @@ static int mqttSession(void)
     return result;
 }
 
+/** Checks required Wi-Fi, MQTT, SNTP, and credential settings before startup. */
 static bool validConfiguration(void)
 {
     const size_t ssidLength = strlen(CONFIG_STRIP_WIFI_SSID); /**< Configured SSID bytes. */
@@ -902,6 +919,7 @@ static bool validConfiguration(void)
     return true;
 }
 
+/** Requests Wi-Fi association or recovers a stalled association/DHCP attempt. */
 static void requestWifi(int64_t nowMs)
 {
     struct wifi_connect_req_params request = { 0 }; /**< Station association configuration. */
@@ -980,6 +998,7 @@ static void requestWifi(int64_t nowMs)
     }
 }
 
+/** Initializes the controller and runs its continuous control/reconnect loop. */
 int main(void)
 {
     int result = Strip_hardwareInit(); /**< Hardware initialization and later network-session result. */
