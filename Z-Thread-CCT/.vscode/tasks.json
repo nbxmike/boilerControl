@@ -7,8 +7,9 @@
             "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
             "args": ["-m", "west", "build", "-p", "auto", "-b", "esp32_devkitc/esp32/procpu", "-d", "${workspaceFolder}\\build", "${workspaceFolder}", "--", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"],
             "options": {
-                "cwd": "${env:ZEPHYR_BASE}",
+                "cwd": "${workspaceFolder}\\..\\zephyr",
                 "env": {
+                    "ZEPHYR_BASE": "${workspaceFolder}\\..\\zephyr",
                     "ZEPHYR_TOOLCHAIN_VARIANT": "zephyr",
                     "PATH": "${workspaceFolder}\\.venv\\Scripts;${env:PATH}"
                 }
@@ -23,8 +24,9 @@
             "args": ["-m", "west", "flash", "-d", "${workspaceFolder}\\build", "--esp-device", "${input:serialPort}"],
             "dependsOn": "Zephyr: Build",
             "options": {
-                "cwd": "${env:ZEPHYR_BASE}",
+                "cwd": "${workspaceFolder}\\..\\zephyr",
                 "env": {
+                    "ZEPHYR_BASE": "${workspaceFolder}\\..\\zephyr",
                     "PATH": "${workspaceFolder}\\.venv\\Scripts;${env:PATH}"
                 }
             },

@@ -362,14 +362,28 @@ isolated LAN; TLS and provisioning are not implemented.
 ## Build and VS Code
 
 Open [Z-Thread-CCT.code-workspace](Z-Thread-CCT.code-workspace).
-This application can live outside the independently installed Zephyr west
-workspace it uses.
+This application supports both the repository's shared Zephyr workspace and a
+standalone Zephyr workspace without changing any sibling application's
+configuration.
 
-To rebuild, install/use:
+When working in this repository, do not edit the root `.west\config` or its
+manifest selection. It may intentionally point at another application so that
+the repository shares one Zephyr checkout and module set. The included
+`Zephyr: Build` task runs from the shared Zephyr source and builds only this
+application, so sibling projects are unaffected. For a standalone clone,
+[west.yml](west.yml) pins Zephyr 4.5.0 and its required Espressif, Mbed TLS,
+and PSA Crypto modules. Initialize a new west workspace with that manifest
+only when this folder is being used outside an existing west workspace.
+
+This repository clone can reuse the machine's existing Zephyr 4.5.0
+environment. Installing another SDK is not necessary when it already contains
+the ESP32 toolchain at `D:\Tools\zephyr-sdk-1.0.1` (or another valid Zephyr SDK)
+and the repository's working Zephyr source/modules. To rebuild, verify/use:
 
 - A Zephyr 4.5.0 west workspace with its matching modules, including
   `hal_espressif`, `mbedtls`, and `tf-psa-crypto`. Set `ZEPHYR_BASE` to
-  its `zephyr` source directory. The workspace must have a valid west manifest.
+  its `zephyr` source directory. The shared repository workspace already has
+  this source; do not run `west init` in it again.
 - Python 3.12 or newer, `west`, and the Python packages in the Zephyr
   source tree's `scripts\requirements.txt`.
 - CMake 3.20 or newer, Ninja, and a working Device Tree Compiler (`dtc.exe`).
@@ -382,7 +396,8 @@ To rebuild, install/use:
 Visual Studio Code and the included workspace/tasks are optional; the same
 build can be run from PowerShell as shown below.
 
-From this folder in PowerShell, create a project-local environment:
+If this application already has an ignored `.venv`, it can be reused. Otherwise,
+from this folder in PowerShell, create a project-local environment:
 
 ```powershell
 $env:ZEPHYR_BASE = "D:\path\to\zephyr-workspace\zephyr"
@@ -390,6 +405,14 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r "$env:ZEPHYR_BASE\scripts\requirements.txt"
 Copy-Item local.conf.example local.conf
 ```
+
+These commands install Python dependencies and require network access if the
+packages are not already cached. They do not install a compiler or Zephyr SDK.
+The ignored `.venv` belongs only to this application and is not a Zephyr
+workspace or a shared dependency location. On a prepared multi-application
+checkout, a project-local `.venv` may instead be a Windows junction to another
+application's compatible environment; it remains ignored and does not alter
+the source project or shared west configuration.
 
 [local.conf.example](local.conf.example) is the tracked template: it lists only
 the Kconfig settings this application needs and uses placeholders rather than
@@ -433,9 +456,16 @@ try {
 ```
 
 Running west from the Zephyr source directory makes it discover that workspace's
-manifest even when the application is elsewhere.
+manifest even when the application is elsewhere. In the shared repository,
+that manifest remains selected by the existing root `.west\config`; do not
+replace it with this application's manifest. In a standalone workspace
+initialized from [west.yml](west.yml), the same build command works from that
+workspace's Zephyr source directory.
 If PATH contains a broken/unrelated `dtc`, add
 `"-DDTC=C:\path\to\working\dtc.exe"` to the CMake arguments after `--`.
+On Windows, the application first checks every `dtc.exe` returned by `where`
+and selects the first executable that successfully answers `--version`, so an
+earlier broken copy no longer blocks Zephyr automatically.
 On Windows, use short project and workspace paths if the toolchain encounters
 path-length errors.
 Build outputs include `build\zephyr\zephyr.elf` and `build\zephyr\zephyr.bin`.

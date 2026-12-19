@@ -8,6 +8,42 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/local.conf")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/local.conf")
 endif()
 
+# Zephyr's CMake macros require normalized paths even when Windows callers
+# supply WEST_PYTHON with native separators.
+if(WEST_PYTHON)
+  file(TO_CMAKE_PATH "${WEST_PYTHON}" WEST_PYTHON)
+elseif(DEFINED ENV{WEST_PYTHON})
+  file(TO_CMAKE_PATH "$ENV{WEST_PYTHON}" WEST_PYTHON)
+endif()
+
+# Do not let a broken executable earlier on PATH mask another working DTC.
+if(WIN32 AND NOT DTC)
+  execute_process(
+    COMMAND where.exe dtc.exe
+    OUTPUT_VARIABLE dtc_candidates
+    ERROR_QUIET
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    RESULT_VARIABLE dtc_where_result
+  )
+  if(dtc_where_result EQUAL 0)
+    string(REPLACE "\r\n" "\n" dtc_candidates "${dtc_candidates}")
+    string(REPLACE "\n" ";" dtc_candidates "${dtc_candidates}")
+    foreach(dtc_candidate IN LISTS dtc_candidates)
+      if(EXISTS "${dtc_candidate}")
+        execute_process(
+          COMMAND "${dtc_candidate}" --version
+          RESULT_VARIABLE dtc_test_result
+          OUTPUT_QUIET
+          ERROR_QUIET
+        )
+        if(dtc_test_result EQUAL 0)
+          set(DTC "${dtc_candidate}" CACHE FILEPATH "Working device tree compiler")
+          break()
+        endif()
+      endif()
+    endforeach()
+  endif()
+endif()
 find_package(Zephyr 4.5.0 EXACT REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(cct_led_strip LANGUAGES C)
 target_include_directories(app PRIVATE include)
