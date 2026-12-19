@@ -1,0 +1,20 @@
+[Unit]
+Description=CCT controller serial log capture
+After=local-fs.target
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+SupplementaryGroups=dialout
+WorkingDirectory=/home/pi/Tools
+Environment=HOME=/home/pi
+Environment=SERIAL_PORT=/dev/serial0
+Environment=SERIAL_BAUD=115200
+ExecStart=/usr/bin/python3 /home/pi/Tools/cct_serial_logger.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

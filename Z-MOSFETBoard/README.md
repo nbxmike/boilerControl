@@ -111,10 +111,12 @@ Wi-Fi association and DHCP are managed by the application, with the driver's
 automatic DHCP and reconnect paths disabled. Retries check the driver's state
 instead of issuing duplicate association requests while a connection is pending.
 If association or DHCP leaves the device without a usable IPv4 address for
-30 seconds, it requests a Wi-Fi disconnect and retries after the normal
-five-second backoff. A broker outage alone does not reset a healthy Wi-Fi link
-or change the light settings. Wi-Fi debug logs include the driver's disconnect
-reason; MQTT logs distinguish TCP/CONNECT failures from CONNACK failures.
+15 seconds, it requests a Wi-Fi disconnect and resumes checking/retrying every
+second. Failed MQTT sessions are retried after one second, and the MQTT
+keepalive is ten seconds. A broker outage alone does not reset a healthy Wi-Fi
+link or change the light settings. Wi-Fi debug logs include the driver's
+disconnect reason; MQTT logs distinguish TCP/CONNECT failures from CONNACK
+failures.
 
 ## Source map
 
@@ -328,7 +330,7 @@ is `esp32_CCTLedStrip_01`. Discovery advertises the standard `color_temp`
 mode while state reports `"color_mode":"ct"`.
 
 The client ID is `CCTLedStrip`; the broker host, TCP port, and optional
-username/password come from `local.conf`. MQTT keepalive is 30 seconds.
+username/password come from `local.conf`. MQTT keepalive is 10 seconds.
 The OLED's MQTT indicator is local only; it is not an MQTT availability topic.
 
 On reboot the strip starts ON at brightness 50/254 and 500 mireds, even before
@@ -457,6 +459,45 @@ Use the module's USB port or a **3.3 V logic-level** UART adapter. If needed,
 hold GPIO0 low while resetting to enter the ROM bootloader, then release it
 for normal boot. Read serial logs at 115200 baud. Confirm flashing-header
 power requirements from the actual module, not the AC/DC cousin reference.
+
+## Raspberry Pi serial logging
+
+`Tools/cct_serial_logger.py` captures the UART at 115200 baud into a new,
+timestamped `.txt` file under `/home/pi/CCT-logs` each time the service starts.
+The directory is private to `pi` (mode `0700`) and log files are readable only
+by `pi` (mode `0600`). The service runs as `pi` and restarts if the serial
+connection fails. Install PySerial with apt; the installer checks for it but
+does not install packages:
+
+```sh
+sudo apt install python3-serial
+sudo Tools/install_cct_serial_logger.sh
+```
+
+The service defaults to `/dev/serial0`. For a USB serial adapter, identify its
+device (preferably under `/dev/serial/by-id/`) and override the port:
+
+```sh
+sudo systemctl edit cct-serial-logger
+```
+
+Add the following, replacing the device path as needed:
+
+```ini
+[Service]
+Environment=SERIAL_PORT=/dev/ttyUSB0
+```
+
+For `/dev/serial0`, enable the Pi's UART hardware and disable its serial login
+console with `raspi-config`. Connect the ESP32 TX (GPIO1) to the Pi RX and
+connect the grounds; use only 3.3 V logic.
+
+Then run `sudo systemctl daemon-reload` and
+`sudo systemctl restart cct-serial-logger`. The script also accepts `--port`
+and `--baud` when run directly; `SERIAL_PORT` and `SERIAL_BAUD` configure it
+under systemd. Follow service status with
+`sudo journalctl -u cct-serial-logger -f`; the serial capture itself stays in
+`~/CCT-logs`.
 
 ## Tests and style
 

@@ -31,12 +31,14 @@ LOG_MODULE_REGISTER(cct_led_strip, LOG_LEVEL_INF);
 #define STRIP_SUBSCRIPTION_ID 1 /* MQTT command subscription packet ID. */
 #define STRIP_REBOOT_DELAY_SECONDS 1 /* Delay before rebooting after startup errors. */
 
-static const int retryMs = 5000; /**< Retry interval for Wi-Fi, MQTT topics, and OLED initialization. */
+static const int wifiRetryMs = 1000; /**< Wi-Fi state check and association retry interval. */
+static const int mqttRetryMs = 1000; /**< Delay before retrying a failed MQTT session. */
+static const int retryMs = 5000; /**< Retry interval for MQTT topics and OLED initialization. */
 static const int pollMs = 50; /**< Maximum wait between healthy MQTT service iterations. */
 static const int handshakeMs = 10000; /**< MQTT connection, subscription, and ping timeout. */
 static const int payloadTimeoutMs = 1000; /**< Maximum wait for a complete command payload. */
 static const int wifiTimeoutSeconds = 10; /**< Wi-Fi association request timeout. */
-static const int wifiRecoveryMs = 30000; /**< Wi-Fi association/DHCP recovery deadline. */
+static const int wifiRecoveryMs = 15000; /**< Wi-Fi association/DHCP recovery deadline. */
 static const int ssidMaxBytes = 32; /**< Maximum supported Wi-Fi SSID length. */
 static const int passwordMinBytes = 8; /**< Minimum WPA2 passphrase length. */
 static const int passwordMaxBytes = 63; /**< Maximum WPA2 passphrase length. */
@@ -1096,7 +1098,7 @@ int main(void)
         else if (nowMs >= nextWifiMs)
         {
             requestWifi(nowMs);
-            nextWifiMs = k_uptime_get() + retryMs;
+            nextWifiMs = k_uptime_get() + wifiRetryMs;
         }
         if (topicInitFailed && (nowMs >= nextTopicInitMs))
         {
@@ -1117,7 +1119,7 @@ int main(void)
             result = mqttSession();
             LOG_WRN("MQTT session ended: %d; preserving light settings and retrying", result);
             memset(manualDeadlines, 0, sizeof(manualDeadlines));
-            nextMqttMs = k_uptime_get() + retryMs;
+            nextMqttMs = k_uptime_get() + mqttRetryMs;
         }
         k_sleep(K_MSEC(pollMs));
     }
