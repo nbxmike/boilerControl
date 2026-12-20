@@ -59,7 +59,6 @@ static Strip_topics_t stripTopics; /**< MQTT topics built from the loaded topic 
 static bool topicInitFailed; /**< True when topic loading/building needs another attempt. */
 static char configuredTopicRoot[STRIP_TOPIC_ROOT_CAPACITY]; /**< Persisted topic root for web status. */
 static bool configuredTopicRootAvailable; /**< True when configuredTopicRoot holds a loaded value. */
-static char discoveryPayload[1024]; /**< Cached Home Assistant discovery payload. */
 static uint8_t mqttRx[STRIP_MQTT_BUFFER_SIZE]; /**< MQTT packet receive storage. */
 static uint8_t mqttTx[STRIP_MQTT_BUFFER_SIZE]; /**< MQTT packet transmit storage. */
 static bool mqttConnected; /**< True when the broker accepts the current connection. */
@@ -233,7 +232,7 @@ static void timeWorker(void *unused1, /**< Unused Zephyr thread argument. */
     }
 }
 
-/** Loads the persisted topic root and prepares MQTT topics and discovery JSON. */
+/** Loads the persisted topic root and prepares MQTT topics. */
 static int initTopics(void)
 {
     char root[STRIP_TOPIC_ROOT_CAPACITY];
@@ -250,19 +249,7 @@ static int initTopics(void)
     {
         return result;
     }
-    int length = snprintf(discoveryPayload, sizeof(discoveryPayload),
-                          "{\"name\":\"" STRIP_DEVICE_NAME "\","
-                          "\"unique_id\":\"esp32_" STRIP_DEVICE_NAME "_01\",\"schema\":\"json\","
-                          "\"command_topic\":\"%s\",\"state_topic\":\"%s\","
-                          "\"brightness\":true,\"brightness_scale\":%u,"
-                          "\"color_temp\":true,\"min_mireds\":%u,\"max_mireds\":%u,"
-                          "\"supported_color_modes\":[\"color_temp\"],"
-                          "\"device\":{\"identifiers\":[\"" STRIP_DEVICE_NAME "_id\"],"
-                          "\"name\":\"" STRIP_DEVICE_NAME "\",\"model\":\"ESP32 MOS X4 CCT\","
-                          "\"manufacturer\":\"Custom\"}}",
-                          stripTopics.commands[STRIP_COMMAND_TOPIC_COUNT - 1], stripTopics.haState,
-                          STRIP_BRIGHTNESS_MAX, STRIP_COLOR_TEMP_MIN, STRIP_COLOR_TEMP_MAX);
-    return (length < 0 || (size_t)length >= sizeof(discoveryPayload)) ? -ENOSPC : 0;
+    return 0;
 }
 
 /** Publishes a current snapshot of network, MQTT, light, and time status to the web UI. */
@@ -869,10 +856,6 @@ static int mqttSession(void)
     if (result == 0)
     {
         result = waitFor(&mqttSubscribed);
-    }
-    if (result == 0)
-    {
-        result = publishText(stripTopics.discovery, discoveryPayload);
     }
     if (result == 0)
     {

@@ -41,7 +41,7 @@ static const char page[] /**< Embedded status and light-control web page. */ =
     "<fieldset><legend>MQTT topic</legend><label>Major topic <input id='root' type='text' maxlength='40'></label>"
     "<p id='topic-warning' role='status' aria-live='polite'></p>"
     "<button id='save' type='button'>Save and restart</button><p>Changing this breaks existing automation topics. "
-    "Old retained discovery/state may need manual removal.</p></fieldset><pre id='message'></pre>"
+    "Old retained state may need manual removal.</p></fieldset><pre id='message'></pre>"
     "<script>const e=id=>document.getElementById(id);"
     "let pending=0,editing=false,topicEditing=false,topicLoaded=false,storedTopicValid=false;"
     "function validTopic(root){return root.length>0&&root.length<=40&&!/[^A-Za-z0-9_-]/.test(root)}"

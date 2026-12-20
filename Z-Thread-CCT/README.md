@@ -1,8 +1,8 @@
 # Z-Thread-CCT — CCT LED Strip Controller
 
 This project is a multithreaded derivative of Z-MOSFETBoard. Its default MQTT
-topic root and MQTT client ID are `ZThreadedCCT` for isolated testing. Discovery
-also uses a distinct device identity, allowing this controller and the older
+topic root and MQTT client ID are `ZThreadedCCT` for isolated testing. The distinct
+client ID allows this controller and the older
 `CCTLedStrip` controller to connect to the same broker simultaneously.
 
 This project is Zephyr 4.5.0 C firmware for an ESP32-WROOM-32E (4 MB flash)
@@ -260,10 +260,10 @@ Selecting **Save and restart** writes the root to flash and restarts the device;
 it persists across power loss. Startup light settings remain ON, 50/254, 500 mireds. The default
 root is `ZThreadedCCT`. An existing NVS topic is preserved across firmware updates;
 use **Save and restart** to select `ZThreadedCCT` on a previously configured board.
-Changing it affects all command, state, manual
-flag and discovery topics: existing Python automations and other clients must
+Changing it affects all command, state and manual
+flag topics: existing Python automations and other clients must
 be updated. Retained messages under the previous root are not removed
-automatically; remove obsolete discovery and state messages explicitly if
+automatically; remove obsolete state messages explicitly if
 needed. Avoid using a root already assigned to another device.
 
 **Security:** HTTP has no login or encryption and is intended only for a
@@ -277,10 +277,15 @@ not authentication.
 Topics use the configurable root `ZThreadedCCT` by default and are
 case-sensitive. The examples below use this default root.
 The old `KitchenLedStrip` topics are no longer subscribed or published.
-When upgrading an existing installation, remove its obsolete retained
-`homeassistant/light/KitchenLedStrip/light/config` discovery message and update
-any other clients still using the old root. Do not run another device (including
+Update any other clients still using the old root. Do not run another device (including
 the previous Tasmota firmware) on the same MQTT root.
+
+This firmware does not publish Home Assistant discovery messages. Existing JSON
+command and state topics are preserved for automation compatibility. Discovery
+messages retained by the broker from earlier firmware are not automatically
+deleted; remove the applicable `homeassistant/light/<root>/light/config` entry
+manually if needed, for example `homeassistant/light/ZThreadedCCT/light/config`.
+Do not remove discovery entries belonging to the older controller.
 
 ### Alexa voice-system color-temperature exception
 
@@ -362,9 +367,9 @@ external forwarding publish the same command payload to both roots, for example
 Both controllers then operate their own strips and publish state independently.
 The firmware does not implement topic forwarding. Alternatively, selecting the
 same root on both controllers intentionally makes both consume the same commands,
-but also mixes their retained state, manual flags and discovery publications.
+but also mixes their retained state and manual flags.
 
-### Native commands and Home Assistant
+### Native and JSON commands
 
 | Subscribe | Payload / behavior |
 | --- | --- |
@@ -404,13 +409,6 @@ The flag for each field supplied by a command is set to `ON` and cleared to
 `OFF` after five seconds. At startup and after reconnect, all three are
 published as `OFF`. `WithOnOff` commands set only the corresponding brightness
 or temperature flag.
-
-Retained discovery is published to
-`homeassistant/light/ZThreadedCCT/light/config`, with JSON schema,
-brightness scale 254 and a range of 153 to 500 mireds. The device's unique ID
-is `esp32_ZThreadedCCT_01`, and its device identifier is `ZThreadedCCT_id`.
-Discovery advertises the standard `color_temp`
-mode while state reports `"color_mode":"ct"`.
 
 The client ID is `ZThreadedCCT`; the broker host, TCP port, and optional
 username/password come from `local.conf`. MQTT keepalive is 10 seconds.

@@ -40,7 +40,6 @@ static void identityAndTopics(void)
     assert(strcmp(STRIP_STATE_PREFIX, "stat/KitchenCombinedStrip/") == 0);
     assert(strcmp(STRIP_HA_COMMAND, "lights/KitchenCombinedStrip/set") == 0);
     assert(strcmp(STRIP_HA_STATE, "lights/KitchenCombinedStrip/state") == 0);
-    assert(strcmp(STRIP_HA_DISCOVERY, "homeassistant/light/KitchenCombinedStrip/light/config") == 0);
 }
 
 static void configurableTopicsAndWebInput(void)
@@ -54,14 +53,12 @@ static void configurableTopicsAndWebInput(void)
     assert(Strip_buildTopics(&topics, STRIP_TOPIC_ROOT) == 0);
     assert(strcmp(topics.commands[0], STRIP_COMMAND_PREFIX "POWER") == 0);
     assert(strcmp(topics.haState, STRIP_HA_STATE) == 0);
-    assert(strcmp(topics.discovery, STRIP_HA_DISCOVERY) == 0);
     defaultTopics = topics;
     assert(Strip_buildTopics(&topics, "Other_12-xy") == 0);
     assert(strcmp(topics.commands[6], "cmnd/Other_12-xy/Backlog0") == 0);
     assert(strcmp(topics.manual[Strip_temperatureField], "stat/Other_12-xy/manuallyTriggeredColorTemp") == 0);
     assert(strcmp(topics.result, "stat/Other_12-xy/RESULT") == 0);
     assert(strcmp(topics.telemetry, "tele/Other_12-xy/STATE") == 0);
-    assert(strcmp(topics.discovery, "homeassistant/light/Other_12-xy/light/config") == 0);
     assert(strcmp(Strip_canonicalCommand(&topics, "cmnd/Other_12-xy/Backlog0"),
                   STRIP_COMMAND_PREFIX "Backlog0") == 0);
     for (size_t i = 0; i < STRIP_COMMAND_TOPIC_COUNT; ++i)

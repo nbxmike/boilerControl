@@ -188,11 +188,10 @@ or hyphens, but allows it to be saved. An invalid saved topic prevents MQTT
 from connecting until corrected. The stored value is limited to 40 UTF-8 bytes.
 Selecting **Save and restart** writes the root to flash and restarts the device;
 it persists across power loss. Startup light settings remain ON, 50/254, 500 mireds. The default
-root is `KitchenCombinedStrip`. Changing it affects all command, state, manual
-flag and discovery topics: existing Python automations and other clients must
-be updated. Retained messages under the previous root are not removed
-automatically; remove obsolete discovery and state messages explicitly if
-needed. Avoid using a root already assigned to another device.
+root is `KitchenCombinedStrip`. Changing it affects all command, state and
+manual-flag topics: existing Python automations and other clients must be
+updated. Retained messages under the previous root are not removed
+automatically. Avoid using a root already assigned to another device.
 
 **Security:** HTTP has no login or encryption and is intended only for a
 trusted, isolated LAN. Anyone with network access can control the light and
@@ -205,10 +204,10 @@ not authentication.
 Topics use the configurable root `KitchenCombinedStrip` by default and are
 case-sensitive. The examples below use this default root.
 The old `KitchenLedStrip` topics are no longer subscribed or published.
-When upgrading an existing installation, remove its obsolete retained
-`homeassistant/light/KitchenLedStrip/light/config` discovery message and update
-any other clients still using the old root. Do not run another device (including
-the previous Tasmota firmware) on the same MQTT root.
+When upgrading an existing installation, remove any retained Home Assistant
+discovery messages left by older firmware and update any other clients still
+using the old root. Do not run another device (including the previous Tasmota
+firmware) on the same MQTT root.
 
 ### Alexa voice-system color-temperature exception
 
@@ -323,11 +322,10 @@ The flag for each field supplied by a command is set to `ON` and cleared to
 published as `OFF`. `WithOnOff` commands set only the corresponding brightness
 or temperature flag.
 
-Retained discovery is published to
-`homeassistant/light/KitchenCombinedStrip/light/config`, with JSON schema,
-brightness scale 254 and a range of 153 to 500 mireds. The device's unique ID
-is `esp32_CCTLedStrip_01`. Discovery advertises the standard `color_temp`
-mode while state reports `"color_mode":"ct"`.
+This firmware does not publish Home Assistant discovery configuration.
+Previously retained discovery messages are not removed automatically; delete
+them from the broker if they are still present. The state topic continues to
+report `"color_mode":"ct"`.
 
 The client ID is `CCTLedStrip`; the broker host, TCP port, and optional
 username/password come from `local.conf`. MQTT keepalive is 10 seconds.

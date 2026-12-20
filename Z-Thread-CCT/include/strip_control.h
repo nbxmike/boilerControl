@@ -6,12 +6,11 @@
 #include <stdint.h>
 
 #define STRIP_TOPIC_ROOT "ZThreadedCCT" /* Isolated default topic root for threaded-controller testing. */
-#define STRIP_DEVICE_NAME "ZThreadedCCT" /* Distinct discovery device and MQTT client identifier. */
+#define STRIP_DEVICE_NAME "ZThreadedCCT" /* Distinct device and MQTT client identifier. */
 #define STRIP_COMMAND_PREFIX "cmnd/" STRIP_TOPIC_ROOT "/" /* Scalar command topic prefix. */
 #define STRIP_STATE_PREFIX "stat/" STRIP_TOPIC_ROOT "/" /* Retained scalar state prefix. */
-#define STRIP_HA_COMMAND "lights/" STRIP_TOPIC_ROOT "/set" /* Home Assistant JSON command topic. */
-#define STRIP_HA_STATE "lights/" STRIP_TOPIC_ROOT "/state" /* Home Assistant JSON state topic. */
-#define STRIP_HA_DISCOVERY "homeassistant/light/" STRIP_TOPIC_ROOT "/light/config" /* Discovery topic. */
+#define STRIP_HA_COMMAND "lights/" STRIP_TOPIC_ROOT "/set" /* Compatible JSON command topic. */
+#define STRIP_HA_STATE "lights/" STRIP_TOPIC_ROOT "/state" /* Compatible JSON state topic. */
 #define STRIP_TASMOTA_RESULT STRIP_STATE_PREFIX "RESULT" /* Tasmota-compatible command result topic. */
 #define STRIP_TASMOTA_STATE "tele/" STRIP_TOPIC_ROOT "/STATE" /* Tasmota-compatible telemetry topic. */
 #define STRIP_BRIGHTNESS_MIN 1 /* Lowest stored brightness, matching the sample. */
@@ -51,7 +50,6 @@ typedef struct
     char brightness[STRIP_TOPIC_CAPACITY];
     char colorTemp[STRIP_TOPIC_CAPACITY];
     char haState[STRIP_TOPIC_CAPACITY];
-    char discovery[STRIP_TOPIC_CAPACITY];
     char result[STRIP_TOPIC_CAPACITY];
     char telemetry[STRIP_TOPIC_CAPACITY];
 } Strip_topics_t;

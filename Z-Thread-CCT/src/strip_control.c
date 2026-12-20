@@ -60,7 +60,7 @@ bool Strip_validTopicRoot(const char *root)
     return true;
 }
 
-/** Builds all command, state, discovery, and manual-flag topics for a root. */
+/** Builds all command, state, and manual-flag topics for a root. */
 int Strip_buildTopics(Strip_topics_t *topics, const char *root)
 {
     if (topics == NULL || !Strip_validTopicRoot(root))
@@ -92,7 +92,6 @@ int Strip_buildTopics(Strip_topics_t *topics, const char *root)
         formatTopic(candidate.brightness, sizeof(candidate.brightness), "stat/%s/brightness", root) < 0 ||
         formatTopic(candidate.colorTemp, sizeof(candidate.colorTemp), "stat/%s/colorTemp", root) < 0 ||
         formatTopic(candidate.haState, sizeof(candidate.haState), "lights/%s/state", root) < 0 ||
-        formatTopic(candidate.discovery, sizeof(candidate.discovery), "homeassistant/light/%s/light/config", root) < 0 ||
         formatTopic(candidate.result, sizeof(candidate.result), "stat/%s/RESULT", root) < 0 ||
         formatTopic(candidate.telemetry, sizeof(candidate.telemetry), "tele/%s/STATE", root) < 0)
     {
