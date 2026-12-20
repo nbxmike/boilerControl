@@ -31,8 +31,6 @@ typedef struct
 int Strip_webStart(void);
 /** Replaces the web status snapshot while preserving the command result. */
 void Strip_webSetStatus(const Strip_web_status_t *status);
-/** Takes a pending light command without blocking the caller. */
-bool Strip_webTakeCommand(Strip_web_command_t *command);
 /** Records the completion result for a queued light command. */
 void Strip_webCompleteCommand(uint32_t id, int result);
 

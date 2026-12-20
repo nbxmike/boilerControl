@@ -35,12 +35,12 @@ static Strip_command_t parse(const char *topic, /**< Command topic under test. *
 
 static void identityAndTopics(void)
 {
-    assert(strcmp(STRIP_DEVICE_NAME, "CCTLedStrip") == 0);
-    assert(strcmp(STRIP_COMMAND_PREFIX, "cmnd/KitchenCombinedStrip/") == 0);
-    assert(strcmp(STRIP_STATE_PREFIX, "stat/KitchenCombinedStrip/") == 0);
-    assert(strcmp(STRIP_HA_COMMAND, "lights/KitchenCombinedStrip/set") == 0);
-    assert(strcmp(STRIP_HA_STATE, "lights/KitchenCombinedStrip/state") == 0);
-    assert(strcmp(STRIP_HA_DISCOVERY, "homeassistant/light/KitchenCombinedStrip/light/config") == 0);
+    assert(strcmp(STRIP_DEVICE_NAME, "ZThreadedCCT") == 0);
+    assert(strcmp(STRIP_COMMAND_PREFIX, "cmnd/ZThreadedCCT/") == 0);
+    assert(strcmp(STRIP_STATE_PREFIX, "stat/ZThreadedCCT/") == 0);
+    assert(strcmp(STRIP_HA_COMMAND, "lights/ZThreadedCCT/set") == 0);
+    assert(strcmp(STRIP_HA_STATE, "lights/ZThreadedCCT/state") == 0);
+    assert(strcmp(STRIP_HA_DISCOVERY, "homeassistant/light/ZThreadedCCT/light/config") == 0);
 }
 
 static void configurableTopicsAndWebInput(void)

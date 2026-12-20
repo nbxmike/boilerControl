@@ -63,6 +63,12 @@ int main(void)
     assert(strcmp(root, STRIP_TOPIC_ROOT) == 0);
     assert(mountCount == 1);
 
+    assert(Strip_topicStorageSave("KitchenCombinedStrip") == 0);
+    assert(Strip_topicStorageInit(root) == 0);
+    assert(strcmp(root, "KitchenCombinedStrip") == 0);
+    assert(Strip_buildTopics(&topics, root) == 0);
+    assert(strcmp(topics.commands[0], "cmnd/KitchenCombinedStrip/POWER") == 0);
+
     assert(Strip_topicStorageSave("bad/\"topic") == 0);
     assert(Strip_topicStorageInit(root) == 0);
     assert(strcmp(root, "bad/\"topic") == 0);

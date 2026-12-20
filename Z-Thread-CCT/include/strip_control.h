@@ -5,8 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define STRIP_TOPIC_ROOT "KitchenCombinedStrip" /* Physical strip name used by the kitchen automations. */
-#define STRIP_DEVICE_NAME "CCTLedStrip" /* Generic device and MQTT client identifier. */
+#define STRIP_TOPIC_ROOT "ZThreadedCCT" /* Isolated default topic root for threaded-controller testing. */
+#define STRIP_DEVICE_NAME "ZThreadedCCT" /* Distinct discovery device and MQTT client identifier. */
 #define STRIP_COMMAND_PREFIX "cmnd/" STRIP_TOPIC_ROOT "/" /* Scalar command topic prefix. */
 #define STRIP_STATE_PREFIX "stat/" STRIP_TOPIC_ROOT "/" /* Retained scalar state prefix. */
 #define STRIP_HA_COMMAND "lights/" STRIP_TOPIC_ROOT "/set" /* Home Assistant JSON command topic. */

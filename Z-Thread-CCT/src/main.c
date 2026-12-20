@@ -1,7 +1,6 @@
 #include "strip_control.h"
-#include "strip_hardware.h"
+#include "strip_light.h"
 #include "status_display.h"
-#include "status_led.h"
 #include "strip_web.h"
 #include "topic_storage.h"
 
@@ -31,12 +30,14 @@ LOG_MODULE_REGISTER(cct_led_strip, LOG_LEVEL_INF);
 #define STRIP_SUBSCRIPTION_ID 1 /* MQTT command subscription packet ID. */
 #define STRIP_REBOOT_DELAY_SECONDS 1 /* Delay before rebooting after startup errors. */
 
-static const int retryMs = 5000; /**< Retry interval for Wi-Fi, MQTT topics, and OLED initialization. */
+static const int wifiRetryMs = 1000; /**< Wi-Fi state check and association retry interval. */
+static const int mqttRetryMs = 1000; /**< Delay before retrying a failed MQTT session. */
+static const int retryMs = 5000; /**< Retry interval for MQTT topics, OLED initialization, and web startup. */
 static const int pollMs = 50; /**< Maximum wait between healthy MQTT service iterations. */
 static const int handshakeMs = 10000; /**< MQTT connection, subscription, and ping timeout. */
 static const int payloadTimeoutMs = 1000; /**< Maximum wait for a complete command payload. */
 static const int wifiTimeoutSeconds = 10; /**< Wi-Fi association request timeout. */
-static const int wifiRecoveryMs = 30000; /**< Wi-Fi association/DHCP recovery deadline. */
+static const int wifiRecoveryMs = 15000; /**< Wi-Fi association/DHCP recovery deadline. */
 static const int ssidMaxBytes = 32; /**< Maximum supported Wi-Fi SSID length. */
 static const int passwordMinBytes = 8; /**< Minimum WPA2 passphrase length. */
 static const int passwordMaxBytes = 63; /**< Maximum WPA2 passphrase length. */
@@ -49,12 +50,14 @@ static const size_t isoTimeBytes = 20; /**< Length of YYYY-MM-DDTHH:MM:SSZ. */
 static struct net_if *wifiInterface; /**< Wi-Fi station interface used for DHCP and address queries. */
 static struct net_mgmt_event_callback wifiCallback; /**< Registered Wi-Fi link-event callback. */
 static atomic_t wifiConnected; /**< Wi-Fi association state shared with callbacks and SNTP. */
-static int64_t wifiRecoveryDeadlineMs; /**< Main-loop deadline for recovering stalled Wi-Fi/DHCP. */
-static struct mqtt_client mqttClient; /**< MQTT client state owned by the main thread. */
+static atomic_t networkAvailable;
+static atomic_t wifiDisconnectRevision;
+static atomic_t networkSampleRevision;
+static int64_t wifiRecoveryDeadlineMs; /**< Network-thread deadline for stalled Wi-Fi/DHCP. */
+static struct mqtt_client mqttClient; /**< Owned exclusively by the MQTT thread. */
 static struct sockaddr_in brokerAddress; /**< Resolved MQTT broker IPv4 address and port. */
 static bool brokerResolved; /**< True when brokerAddress contains a successful DNS result. */
 static Strip_topics_t stripTopics; /**< MQTT topics built from the loaded topic root. */
-static bool topicInitFailed; /**< True when topic loading/building needs another attempt. */
 static char configuredTopicRoot[STRIP_TOPIC_ROOT_CAPACITY]; /**< Persisted topic root for web status. */
 static bool configuredTopicRootAvailable; /**< True when configuredTopicRoot holds a loaded value. */
 static char discoveryPayload[1024]; /**< Cached Home Assistant discovery payload. */
@@ -64,11 +67,14 @@ static bool mqttConnected; /**< True when the broker accepts the current connect
 static bool mqttSubscribed; /**< True when all command subscriptions are accepted. */
 static bool mqttReady; /**< True when MQTT setup is complete and application traffic can proceed. */
 static bool statusDisplayReady; /**< True when the OLED is initialized and usable. */
-static int64_t nextStatusDisplayInitMs; /**< Main-loop time for the next OLED initialization retry. */
-static int sessionError; /**< Latest MQTT callback/session error consumed by the main loop. */
+static int64_t nextStatusDisplayInitMs; /**< OLED-thread initialization retry deadline. */
+static int sessionError; /**< Latest callback/session error consumed by the MQTT worker. */
 static int64_t pingDeadlineMs; /**< Outstanding MQTT ping deadline, or zero when none. */
-static Strip_state_t lightState; /**< Accepted light target; PWM may still be fading to it. */
 static int64_t manualDeadlines[Strip_fieldCount]; /**< Expiration time per manual MQTT flag; zero if inactive. */
+static uint32_t publishedRevision;
+static uint32_t publishedManualRevision[Strip_fieldCount];
+K_MUTEX_DEFINE(appStatusMutex);
+static Strip_web_status_t appStatus; /**< Producer-owned fields copied under appStatusMutex. */
 
 K_MUTEX_DEFINE(clockMutex); /**< Protects the synchronized UTC anchor shared with the SNTP worker. */
 static uint64_t utcAnchorSeconds; /**< UTC seconds from the most recent successful SNTP query. */
@@ -80,14 +86,8 @@ static int timestampJson(char *destination, size_t capacity); /**< Formats synch
 /** Returns whether Wi-Fi is associated and has a usable preferred IPv4 address. */
 static bool networkReady(void)
 {
-    const struct in_addr *address = NULL; /**< Preferred leased IPv4 address. */
-
-    if ((wifiInterface == NULL) || (atomic_get(&wifiConnected) == 0))
-    {
-        return false;
-    }
-    address = net_if_ipv4_get_global_addr(wifiInterface, NET_ADDR_PREFERRED);
-    return (address != NULL) && !net_ipv4_is_addr_unspecified(address);
+    return atomic_get(&networkAvailable) != 0 && atomic_get(&wifiConnected) != 0 &&
+           atomic_get(&networkSampleRevision) == atomic_get(&wifiDisconnectRevision);
 }
 
 /** Initializes the OLED and schedules another attempt if it is unavailable. */
@@ -111,10 +111,11 @@ static void initStatusDisplay(void)
 /** Refreshes OLED network and light status, retrying initialization when needed. */
 static void updateStatusDisplay(void)
 {
-    const struct in_addr *address = NULL; /**< Preferred leased IPv4 address. */
     Strip_display_state_t state = { 0 }; /**< Snapshot rendered only when its values change or the refresh expires. */
+    Strip_web_status_t snapshot;
+    Strip_light_status_t light;
     int result = 0; /**< OLED framebuffer update status. */
-    bool hasIp = false; /**< A preferred, non-unspecified IPv4 address is available. */
+    bool hasIp = networkReady();
 
     if (!statusDisplayReady)
     {
@@ -128,29 +129,15 @@ static void updateStatusDisplay(void)
             return;
         }
     }
-    if ((wifiInterface != NULL) && (atomic_get(&wifiConnected) != 0))
-    {
-        address = net_if_ipv4_get_global_addr(wifiInterface, NET_ADDR_PREFERRED);
-    }
-    if ((address != NULL) && !net_ipv4_is_addr_unspecified(address))
-    {
-        if (net_addr_ntop(AF_INET, address, state.ipAddress, sizeof(state.ipAddress)) != NULL)
-        {
-            hasIp = true;
-        }
-        else
-        {
-            LOG_WRN("Unable to format the acquired IPv4 address for the OLED");
-        }
-    }
-    if (!hasIp)
-    {
-        memcpy(state.ipAddress, "down", sizeof("down"));
-    }
-    state.mqttUp = hasIp && mqttReady && mqttConnected && mqttSubscribed && (sessionError == 0);
-    state.power = lightState.power;
-    state.brightness = lightState.brightness;
-    state.mireds = lightState.colorTemp;
+    k_mutex_lock(&appStatusMutex, K_FOREVER);
+    snapshot = appStatus;
+    k_mutex_unlock(&appStatusMutex);
+    Strip_lightGetStatus(&light);
+    snprintf(state.ipAddress, sizeof(state.ipAddress), "%s", hasIp ? snapshot.ip : "down");
+    state.mqttUp = hasIp && snapshot.mqttUp;
+    state.power = light.state.power;
+    state.brightness = light.state.brightness;
+    state.mireds = light.state.colorTemp;
     result = Strip_statusDisplayUpdate(&state);
     if (result < 0)
     {
@@ -160,7 +147,7 @@ static void updateStatusDisplay(void)
     }
 }
 
-/** Tracks Wi-Fi link events and starts or stops DHCP to match association state. */
+/** Records link events; DHCP and recovery are owned by the network thread. */
 static void wifiEvent(struct net_mgmt_event_callback *callback, /**< Callback carrying the association result. */
                       uint64_t event, /**< Wi-Fi event identifier. */
                       struct net_if *iface) /**< Event source interface. */
@@ -180,14 +167,15 @@ static void wifiEvent(struct net_mgmt_event_callback *callback, /**< Callback ca
             return;
         }
         atomic_set(&wifiConnected, 1);
-        net_dhcpv4_start(iface);
         LOG_INF("Wi-Fi associated; waiting for DHCP");
     }
     else if (event == NET_EVENT_WIFI_DISCONNECT_RESULT)
     {
         const struct wifi_status *status = callback->info;
         atomic_clear(&wifiConnected);
-        net_dhcpv4_stop(iface);
+        atomic_inc(&wifiDisconnectRevision);
+        atomic_clear(&networkAvailable);
+        Strip_lightSetNetworkReady(false);
         LOG_WRN("Wi-Fi disconnected: %d", (status == NULL) ? -EIO : status->status);
     }
 }
@@ -263,46 +251,31 @@ static int initTopics(void)
     return (length < 0 || (size_t)length >= sizeof(discoveryPayload)) ? -ENOSPC : 0;
 }
 
-/** Publishes a current snapshot of network, MQTT, light, and time status to the web UI. */
-static void updateWebStatus(void)
+static void updateMqttStatus(void)
 {
-    Strip_web_status_t status = { 0 };
-    const struct in_addr *address = NULL;
-    struct in_addr mask = { 0 };
-    struct in_addr gateway = { 0 };
-    int result;
-    memcpy(status.ip, "Unavailable", sizeof("Unavailable"));
-    memcpy(status.mask, "Unavailable", sizeof("Unavailable"));
-    memcpy(status.gateway, "Unavailable", sizeof("Unavailable"));
-    memcpy(status.broker, "Unavailable", sizeof("Unavailable"));
-    if (networkReady())
-    {
-        address = net_if_ipv4_get_global_addr(wifiInterface, NET_ADDR_PREFERRED);
-        if (address != NULL)
-        {
-            mask = net_if_ipv4_get_netmask_by_addr(wifiInterface, address);
-            gateway = net_if_ipv4_get_gw(wifiInterface);
-            if (net_addr_ntop(AF_INET, address, status.ip, sizeof(status.ip)) == NULL ||
-                (!net_ipv4_is_addr_unspecified(&mask) &&
-                 net_addr_ntop(AF_INET, &mask, status.mask, sizeof(status.mask)) == NULL) ||
-                (!net_ipv4_is_addr_unspecified(&gateway) &&
-                 net_addr_ntop(AF_INET, &gateway, status.gateway, sizeof(status.gateway)) == NULL))
-            {
-                LOG_WRN("Unable to format network addresses for web status");
-            }
-        }
-    }
-    if (brokerResolved && net_addr_ntop(AF_INET, &brokerAddress.sin_addr, status.broker, sizeof(status.broker)) == NULL)
+    char broker[16] = "Unavailable";
+    if (brokerResolved && net_addr_ntop(AF_INET, &brokerAddress.sin_addr, broker, sizeof(broker)) == NULL)
     {
         LOG_WRN("Unable to format broker address for web status");
     }
-    memcpy(status.root, stripTopics.root, sizeof(status.root));
-    memcpy(status.configuredRoot, configuredTopicRoot, sizeof(status.configuredRoot));
-    status.configuredRootAvailable = configuredTopicRootAvailable;
-    status.port = CONFIG_STRIP_MQTT_PORT;
-    status.mqttUp = networkReady() && mqttReady && mqttConnected && mqttSubscribed && sessionError == 0;
-    status.light = lightState;
-    result = timestampJson(status.utcJson, sizeof(status.utcJson));
+    k_mutex_lock(&appStatusMutex, K_FOREVER);
+    memcpy(appStatus.broker, broker, sizeof(broker));
+    memcpy(appStatus.root, stripTopics.root, sizeof(appStatus.root));
+    memcpy(appStatus.configuredRoot, configuredTopicRoot, sizeof(appStatus.configuredRoot));
+    appStatus.configuredRootAvailable = configuredTopicRootAvailable;
+    appStatus.port = CONFIG_STRIP_MQTT_PORT;
+    appStatus.mqttUp = networkReady() && mqttReady && mqttConnected && mqttSubscribed && sessionError == 0;
+    k_mutex_unlock(&appStatusMutex);
+}
+
+static void updateWebStatus(void)
+{
+    Strip_web_status_t status;
+    k_mutex_lock(&appStatusMutex, K_FOREVER);
+    status = appStatus;
+    k_mutex_unlock(&appStatusMutex);
+    status.mqttUp = status.mqttUp && networkReady();
+    int result = timestampJson(status.utcJson, sizeof(status.utcJson));
     if (result < 0)
     {
         LOG_ERR("Cannot format UTC for web status: %d", result);
@@ -373,12 +346,12 @@ static int publishText(const char *topic, /**< Retained publication topic. */
 }
 
 /** Publishes the accepted light state and related retained MQTT state topics. */
-static int publishState(void)
+static int publishState(const Strip_state_t *state)
 {
     char number[STRIP_TIME_CAPACITY]; /**< Decimal brightness or mired text. */
     char timestamp[STRIP_TIME_CAPACITY]; /**< UTC JSON literal or explicit null. */
     char json[STRIP_STATE_CAPACITY]; /**< Complete retained sample state object. */
-    const char *power = lightState.power ? "ON" : "OFF"; /**< Sample-compatible power spelling. */
+    const char *power = state->power ? "ON" : "OFF"; /**< Sample-compatible power spelling. */
     int result = timestampJson(timestamp, sizeof(timestamp)); /**< Publication preparation/status. */
     int length = 0; /**< Checked formatted output length. */
 
@@ -386,7 +359,7 @@ static int publishState(void)
     {
         result = publishText(stripTopics.power, power);
     }
-    length = snprintf(number, sizeof(number), "%u", lightState.brightness);
+    length = snprintf(number, sizeof(number), "%u", state->brightness);
     if ((length < 0) || ((size_t)length >= sizeof(number)))
     {
         return -ENOSPC;
@@ -395,7 +368,7 @@ static int publishState(void)
     {
         result = publishText(stripTopics.brightness, number);
     }
-    length = snprintf(number, sizeof(number), "%u", lightState.colorTemp);
+    length = snprintf(number, sizeof(number), "%u", state->colorTemp);
     if ((length < 0) || ((size_t)length >= sizeof(number)))
     {
         return -ENOSPC;
@@ -407,7 +380,7 @@ static int publishState(void)
     length = snprintf(json, sizeof(json),
                       "{\"device\":\"" STRIP_DEVICE_NAME "\",\"state\":\"%s\",\"brightness\":%u,"
                       "\"color_temp\":%u,\"color_mode\":\"ct\",\"time_utc\":%s}",
-                      power, lightState.brightness, lightState.colorTemp, timestamp);
+                      power, state->brightness, state->colorTemp, timestamp);
     if ((length < 0) || ((size_t)length >= sizeof(json)))
     {
         return -ENOSPC;
@@ -418,7 +391,7 @@ static int publishState(void)
     }
     if (result == 0)
     {
-        result = Strip_formatTasmotaState(&lightState, json, sizeof(json));
+        result = Strip_formatTasmotaState(state, json, sizeof(json));
     }
     if (result == 0)
     {
@@ -451,45 +424,32 @@ static int clearExpiredFlags(void)
     return 0;
 }
 
-/** Applies queued web light commands and publishes their MQTT state changes. */
-static int processWebCommands(void)
+/** Coalesces accepted targets while preserving each field's latest manual deadline. */
+static int publishLightChanges(const Strip_light_status_t *light, bool force)
 {
-    Strip_web_command_t command;
-    while (Strip_webTakeCommand(&command))
+    for (size_t i = 0; i < Strip_fieldCount; ++i)
     {
-        Strip_state_t previous = lightState;
-        int result = Strip_hardwareApply(&command.state);
-        if (result == 0)
+        if (publishedManualRevision[i] != light->manualRevision[i])
         {
-            lightState = command.state;
-            if (mqttReady)
+            int64_t deadline = light->manualTouchedMs[i] + STRIP_MANUAL_CLEAR_MS;
+            bool active = deadline > k_uptime_get();
+            int result = publishText(stripTopics.manual[i], active ? "ON" : "OFF");
+            if (result < 0)
             {
-                bool changed[Strip_fieldCount] = {
-                    previous.power != lightState.power,
-                    previous.brightness != lightState.brightness,
-                    previous.colorTemp != lightState.colorTemp,
-                };
-                for (size_t i = 0; i < Strip_fieldCount && result == 0; ++i)
-                {
-                    if (changed[i])
-                    {
-                        manualDeadlines[i] = k_uptime_get() + STRIP_MANUAL_CLEAR_MS;
-                        result = publishText(stripTopics.manual[i], "ON");
-                    }
-                }
-                if (result == 0)
-                {
-                    result = publishState();
-                }
+                return result;
             }
+            manualDeadlines[i] = active ? deadline : 0;
+            publishedManualRevision[i] = light->manualRevision[i];
         }
-        updateWebStatus();
-        Strip_webCompleteCommand(command.id, result);
+    }
+    if (force || publishedRevision != light->revision)
+    {
+        int result = publishState(&light->state);
         if (result < 0)
         {
-            LOG_ERR("Web light command failed: %d", result);
             return result;
         }
+        publishedRevision = light->revision;
     }
     return 0;
 }
@@ -547,7 +507,8 @@ static void receiveCommand(const struct mqtt_publish_param *publication)
 {
     char topic[STRIP_TOPIC_CAPACITY]; /**< Copied topic, protected from MQTT RX buffer reuse. */
     char payload[STRIP_COMMAND_CAPACITY + 1]; /**< Complete bounded command and NUL terminator. */
-    Strip_command_t command = { 0 }; /**< Fully validated candidate state and manual fields. */
+    Strip_light_status_t light;
+    bool rejected = false;
     int result = 0; /**< Command validation/hardware/publication status. */
 
     if ((publication->message.topic.topic.size >= sizeof(topic)) ||
@@ -570,43 +531,22 @@ static void receiveCommand(const struct mqtt_publish_param *publication)
         LOG_WRN("Retained command replay on %s; do not retain command topics", topic);
     }
     const char *canonical = Strip_canonicalCommand(&stripTopics, topic);
-    result = canonical == NULL ? -EINVAL :
-             Strip_parseCommand(canonical, payload, publication->message.payload.len, &lightState, &command);
-    if (result < 0)
+    if (canonical == NULL)
     {
-        LOG_WRN("Rejected invalid/unsupported command on %s: %d", topic, result);
-    }
-    else if (command.stateRequest)
-    {
-        sessionError = publishState();
-        if (sessionError < 0)
-        {
-            return;
-        }
+        rejected = true;
+        result = -EINVAL;
     }
     else
     {
-        result = Strip_hardwareTransition(&command.state, command.transitionMs, k_uptime_get());
-        if (result < 0)
-        {
-            sessionError = result;
-            return;
-        }
-        lightState = command.state;
-        for (size_t i = 0; i < Strip_fieldCount; ++i) /**< Independent manual field timer index. */
-        {
-            if (command.touched[i])
-            {
-                manualDeadlines[i] = k_uptime_get() + STRIP_MANUAL_CLEAR_MS;
-                result = publishText(stripTopics.manual[i], "ON");
-                if (result < 0)
-                {
-                    sessionError = result;
-                    return;
-                }
-            }
-        }
-        sessionError = publishState();
+        result = Strip_lightExecuteMqtt(canonical, payload, publication->message.payload.len, &light, &rejected);
+    }
+    if (result < 0 && rejected)
+    {
+        LOG_WRN("Rejected invalid/unsupported command on %s: %d", topic, result);
+    }
+    else
+    {
+        sessionError = result < 0 ? result : publishLightChanges(&light, true);
         if (sessionError < 0)
         {
             return;
@@ -730,18 +670,19 @@ static int serviceMqttCore(void)
             pingDeadlineMs = k_uptime_get() + handshakeMs;
         }
     }
-    Strip_hardwareUpdate(k_uptime_get());
     return clearExpiredFlags();
 }
 
-/** Services MQTT and web commands, then refreshes status snapshots. */
+/** Services MQTT and accepted light updates without touching hardware. */
 static int serviceMqtt(void)
 {
     int result = serviceMqttCore(); /**< MQTT progress or failure status. */
 
     if (result == 0 && mqttReady)
     {
-        result = processWebCommands();
+        Strip_light_status_t light;
+        Strip_lightGetStatus(&light);
+        result = publishLightChanges(&light, false);
     }
     if (result < 0)
     {
@@ -749,8 +690,7 @@ static int serviceMqtt(void)
         mqttConnected = false;
         mqttSubscribed = false;
     }
-    updateStatusDisplay();
-    updateWebStatus();
+    updateMqttStatus();
     return result;
 }
 
@@ -802,6 +742,7 @@ static int resolveBroker(void)
     brokerAddress.sin_port = htons(CONFIG_STRIP_MQTT_PORT);
     brokerResolved = true;
     zsock_freeaddrinfo(addresses);
+    updateMqttStatus();
     return 0;
 }
 
@@ -872,14 +813,18 @@ static int mqttSession(void)
     {
         result = publishText(stripTopics.discovery, discoveryPayload);
     }
+    Strip_light_status_t light;
+    Strip_lightGetStatus(&light);
     if (result == 0)
     {
-        result = publishState();
+        result = publishState(&light.state);
+        publishedRevision = light.revision;
     }
     for (size_t i = 0; (result == 0) && (i < Strip_fieldCount); ++i) /**< Reconnect manual flag reset index. */
     {
         result = publishText(stripTopics.manual[i], "OFF");
         manualDeadlines[i] = 0;
+        publishedManualRevision[i] = light.manualRevision[i];
     }
     if (result == 0)
     {
@@ -893,6 +838,7 @@ static int mqttSession(void)
     mqttReady = false;
     mqttConnected = false;
     mqttSubscribed = false;
+    updateMqttStatus();
     int aborted = mqtt_abort(&mqttClient); /**< Release socket after any handshake or session failure. */
     if ((aborted < 0) && (aborted != -ENOTCONN))
     {
@@ -948,7 +894,7 @@ static void requestWifi(int64_t nowMs)
         else
         {
             atomic_clear(&wifiConnected);
-            net_dhcpv4_stop(wifiInterface);
+            atomic_inc(&wifiDisconnectRevision);
         }
         wifiRecoveryDeadlineMs = nowMs + wifiRecoveryMs;
         return;
@@ -961,7 +907,6 @@ static void requestWifi(int64_t nowMs)
             LOG_WRN("Wi-Fi already associated (channel %u, RSSI %d); restarting DHCP tracking",
                     status.channel, status.rssi);
             atomic_set(&wifiConnected, 1);
-            net_dhcpv4_start(wifiInterface);
         }
         return;
     }
@@ -979,7 +924,7 @@ static void requestWifi(int64_t nowMs)
     {
         LOG_WRN("Wi-Fi link lost without a disconnect notification; discarding stale DHCP lease");
         atomic_clear(&wifiConnected);
-        net_dhcpv4_stop(wifiInterface);
+        atomic_inc(&wifiDisconnectRevision);
     }
     request.ssid = (const uint8_t *)CONFIG_STRIP_WIFI_SSID;
     request.ssid_length = strlen(CONFIG_STRIP_WIFI_SSID);
@@ -998,97 +943,57 @@ static void requestWifi(int64_t nowMs)
     }
 }
 
-/** Initializes the controller and runs its continuous control/reconnect loop. */
-int main(void)
+static void networkWorker(void *unused1, void *unused2, void *unused3)
 {
-    int result = Strip_hardwareInit(); /**< Hardware initialization and later network-session result. */
-    int64_t nextWifiMs = 0; /**< Next association attempt time. */
-    int64_t nextMqttMs = 0; /**< Next broker connection attempt time. */
-    int64_t nextTopicInitMs = 0; /**< Next topic initialization retry time. */
-
-    if (result < 0)
-    {
-        /* PWM or GPIO devices may be unavailable, or output configuration may fail. */
-        LOG_ERR("Strip_hardwareInit failed, error: %d; rebooting in %d second(s)", result, STRIP_REBOOT_DELAY_SECONDS);
-        k_sleep(K_SECONDS(STRIP_REBOOT_DELAY_SECONDS));
-        sys_reboot(SYS_REBOOT_COLD);
-    }
-
-    result = Strip_statusLedInit();  // Prints its own initialization status to the log.
-    if (result < 0)
-    {
-        // inconsequential; continue without status LED.
-    }
-
-    if (!validConfiguration())  // Prints its own error message to the log.
-    {
-        k_sleep(K_SECONDS(STRIP_REBOOT_DELAY_SECONDS));  // Not enough information to continue, rebooting, though 
-        sys_reboot(SYS_REBOOT_COLD);                     // that will not fix the underlying configuration issue.
-    }
-
-    wifiInterface = net_if_get_wifi_sta();
-    if (wifiInterface == NULL)
-    {
-        for (;;)   // Critical error, there is no network interface for a network device
-        {
-            LOG_ERR("No Wi-Fi station interface, change hardware or configuration");
-            k_sleep(K_SECONDS(STRIP_REBOOT_DELAY_SECONDS));
-            sys_reboot(SYS_REBOOT_COLD);
-        }
-    }
-    
-    lightState = Strip_startupState;
-    result = Strip_hardwareApply(&lightState);
-    if (result < 0)
-    {
-        LOG_ERR("Cannot apply startup light state, error: %d, proceeding", result);
-    }
-
-    result = initTopics();
-    if (result < 0)
-    {
-        topicInitFailed = true;
-        LOG_ERR("Cannot initialize MQTT topics, error: %d, proceeding", result);
-        nextTopicInitMs = k_uptime_get() + retryMs;
-    }
-    else
-    {
-        topicInitFailed = false;
-    }
-
-    net_mgmt_init_event_callback(&wifiCallback, wifiEvent,
-                                 NET_EVENT_WIFI_CONNECT_RESULT | NET_EVENT_WIFI_DISCONNECT_RESULT);
-    net_mgmt_add_event_callback(&wifiCallback);
-
-    initStatusDisplay();
-    
-    updateWebStatus();
-    result = Strip_webStart();
-    if (result < 0)
-    {
-        LOG_ERR("Cannot start web server, error: %d, proceeding", result);
-    }
-    else
-    {
-    }
-
-    k_thread_start(timeThread);
+    ARG_UNUSED(unused1);
+    ARG_UNUSED(unused2);
+    ARG_UNUSED(unused3);
+    int64_t nextWifiMs = 0;
+    bool dhcpRunning = false;
+    atomic_val_t lastDisconnect = 0;
     for (;;)
     {
-        const int64_t nowMs = k_uptime_get(); /**< Current reconnect time base. */
-        Strip_hardwareUpdate(nowMs);
-
-        result = processWebCommands();
-        if (result < 0)
+        const int64_t nowMs = k_uptime_get();
+        const atomic_val_t revision = atomic_get(&wifiDisconnectRevision);
+        const bool associated = atomic_get(&wifiConnected) != 0;
+        if (dhcpRunning && (!associated || revision != lastDisconnect))
         {
-            LOG_ERR("Web command returned failure: %d; moving on", result);
+            net_dhcpv4_stop(wifiInterface);
+            dhcpRunning = false;
         }
-
-        updateStatusDisplay();
-        
-        updateWebStatus();
-        Strip_statusLedUpdate(nowMs, networkReady());
-
+        lastDisconnect = revision;
+        if (associated && !dhcpRunning)
+        {
+            net_dhcpv4_start(wifiInterface);
+            dhcpRunning = true;
+        }
+        char ip[16] = "Unavailable";
+        char maskText[16] = "Unavailable";
+        char gatewayText[16] = "Unavailable";
+        const struct in_addr *address = associated ?
+            net_if_ipv4_get_global_addr(wifiInterface, NET_ADDR_PREFERRED) : NULL;
+        bool ready = address != NULL && !net_ipv4_is_addr_unspecified(address);
+        if (ready)
+        {
+            struct in_addr mask = net_if_ipv4_get_netmask_by_addr(wifiInterface, address);
+            struct in_addr gateway = net_if_ipv4_get_gw(wifiInterface);
+            if (net_addr_ntop(AF_INET, address, ip, sizeof(ip)) == NULL ||
+                (!net_ipv4_is_addr_unspecified(&mask) &&
+                 net_addr_ntop(AF_INET, &mask, maskText, sizeof(maskText)) == NULL) ||
+                (!net_ipv4_is_addr_unspecified(&gateway) &&
+                 net_addr_ntop(AF_INET, &gateway, gatewayText, sizeof(gatewayText)) == NULL))
+            {
+                LOG_WRN("Cannot format network status addresses");
+            }
+        }
+        k_mutex_lock(&appStatusMutex, K_FOREVER);
+        memcpy(appStatus.ip, ip, sizeof(ip));
+        memcpy(appStatus.mask, maskText, sizeof(maskText));
+        memcpy(appStatus.gateway, gatewayText, sizeof(gatewayText));
+        k_mutex_unlock(&appStatusMutex);
+        atomic_set(&networkSampleRevision, revision);
+        atomic_set(&networkAvailable, ready);
+        Strip_lightSetNetworkReady(networkReady());
         if (networkReady())
         {
             wifiRecoveryDeadlineMs = 0;
@@ -1096,29 +1001,128 @@ int main(void)
         else if (nowMs >= nextWifiMs)
         {
             requestWifi(nowMs);
-            nextWifiMs = k_uptime_get() + retryMs;
-        }
-        if (topicInitFailed && (nowMs >= nextTopicInitMs))
-        {
-            result = initTopics();
-            if (result < 0)
-            {
-                LOG_WRN("MQTT topic initialization retry failed: %d", result);
-                nextTopicInitMs = k_uptime_get() + retryMs;
-            }
-            else
-            {
-                topicInitFailed = false;
-                LOG_INF("MQTT topics initialized");
-            }
-        }
-        if (!topicInitFailed && networkReady() && (nowMs >= nextMqttMs))
-        {
-            result = mqttSession();
-            LOG_WRN("MQTT session ended: %d; preserving light settings and retrying", result);
-            memset(manualDeadlines, 0, sizeof(manualDeadlines));
-            nextMqttMs = k_uptime_get() + retryMs;
+            nextWifiMs = k_uptime_get() + wifiRetryMs;
         }
         k_sleep(K_MSEC(pollMs));
     }
+}
+
+static void mqttWorker(void *unused1, void *unused2, void *unused3)
+{
+    ARG_UNUSED(unused1);
+    ARG_UNUSED(unused2);
+    ARG_UNUSED(unused3);
+    bool topicsReady = false;
+    int64_t nextTopicMs = 0;
+    int64_t nextMqttMs = 0;
+    for (;;)
+    {
+        int64_t nowMs = k_uptime_get();
+        if (!topicsReady && nowMs >= nextTopicMs)
+        {
+            int result = initTopics();
+            topicsReady = result == 0;
+            if (result < 0)
+            {
+                LOG_WRN("MQTT topic initialization failed: %d; retrying", result);
+            }
+            nextTopicMs = k_uptime_get() + retryMs;
+            updateMqttStatus();
+        }
+        if (topicsReady && networkReady() && nowMs >= nextMqttMs)
+        {
+            int result = mqttSession();
+            mqttReady = false;
+            mqttConnected = false;
+            mqttSubscribed = false;
+            updateMqttStatus();
+            LOG_WRN("MQTT session ended: %d; preserving light settings and retrying", result);
+            memset(manualDeadlines, 0, sizeof(manualDeadlines));
+            nextMqttMs = k_uptime_get() + mqttRetryMs;
+        }
+        k_sleep(K_MSEC(pollMs));
+    }
+}
+
+static void oledWorker(void *unused1, void *unused2, void *unused3)
+{
+    ARG_UNUSED(unused1);
+    ARG_UNUSED(unused2);
+    ARG_UNUSED(unused3);
+    initStatusDisplay();
+    for (;;)
+    {
+        updateStatusDisplay();
+        k_sleep(K_MSEC(100));
+    }
+}
+
+static void webWorker(void *unused1, void *unused2, void *unused3)
+{
+    ARG_UNUSED(unused1);
+    ARG_UNUSED(unused2);
+    ARG_UNUSED(unused3);
+    bool started = false;
+    int64_t nextStartMs = 0;
+    for (;;)
+    {
+        updateWebStatus();
+        if (!started && k_uptime_get() >= nextStartMs)
+        {
+            int result = Strip_webStart();
+            started = result == 0;
+            if (result < 0)
+            {
+                LOG_ERR("Cannot start web server: %d; retrying", result);
+            }
+            nextStartMs = k_uptime_get() + retryMs;
+        }
+        k_sleep(K_MSEC(pollMs));
+    }
+}
+
+K_THREAD_DEFINE(networkThread, 4096, networkWorker, NULL, NULL, NULL, 7, 0, SYS_FOREVER_MS);
+K_THREAD_DEFINE(mqttThread, 8192, mqttWorker, NULL, NULL, NULL, 8, 0, SYS_FOREVER_MS);
+K_THREAD_DEFINE(oledThread, 4096, oledWorker, NULL, NULL, NULL, 9, 0, SYS_FOREVER_MS);
+K_THREAD_DEFINE(webThread, 4096, webWorker, NULL, NULL, NULL, 8, 0, SYS_FOREVER_MS);
+
+/** Starts independent workers after safe hardware and configuration initialization. */
+int main(void)
+{
+    int result = Strip_lightInit();
+    if (result < 0)
+    {
+        LOG_ERR("Light hardware initialization failed: %d; rebooting", result);
+        k_sleep(K_SECONDS(STRIP_REBOOT_DELAY_SECONDS));
+        sys_reboot(SYS_REBOOT_COLD);
+        return result;
+    }
+    if (!validConfiguration())
+    {
+        k_sleep(K_SECONDS(STRIP_REBOOT_DELAY_SECONDS));
+        sys_reboot(SYS_REBOOT_COLD);
+        return -EINVAL;
+    }
+    wifiInterface = net_if_get_wifi_sta();
+    if (wifiInterface == NULL)
+    {
+        LOG_ERR("No Wi-Fi station interface; rebooting");
+        k_sleep(K_SECONDS(STRIP_REBOOT_DELAY_SECONDS));
+        sys_reboot(SYS_REBOOT_COLD);
+        return -ENODEV;
+    }
+    Strip_lightStart();
+    memcpy(appStatus.ip, "Unavailable", sizeof("Unavailable"));
+    memcpy(appStatus.mask, "Unavailable", sizeof("Unavailable"));
+    memcpy(appStatus.gateway, "Unavailable", sizeof("Unavailable"));
+    memcpy(appStatus.broker, "Unavailable", sizeof("Unavailable"));
+    net_mgmt_init_event_callback(&wifiCallback, wifiEvent,
+                                 NET_EVENT_WIFI_CONNECT_RESULT | NET_EVENT_WIFI_DISCONNECT_RESULT);
+    net_mgmt_add_event_callback(&wifiCallback);
+    k_thread_start(networkThread);
+    k_thread_start(mqttThread);
+    k_thread_start(oledThread);
+    k_thread_start(webThread);
+    k_thread_start(timeThread);
+    return 0;
 }

@@ -1,8 +1,9 @@
 # Z-Thread-CCT — CCT LED Strip Controller
 
-This project starts as a copy of Z-MOSFETBoard for future multithreaded
-development. Its firmware behavior and MQTT device identity are unchanged;
-avoid running both copies on the same network with the same MQTT identity.
+This project is a multithreaded derivative of Z-MOSFETBoard. Its default MQTT
+topic root and MQTT client ID are `ZThreadedCCT` for isolated testing. Discovery
+also uses a distinct device identity, allowing this controller and the older
+`CCTLedStrip` controller to connect to the same broker simultaneously.
 
 This project is Zephyr 4.5.0 C firmware for an ESP32-WROOM-32E (4 MB flash)
 MOSFET switch board. It controls two low-side MOSFET outputs as warm- and
@@ -16,8 +17,9 @@ The firmware originated within a collection of ESP32 projects and adopted the
 native MQTT command structure of the virtual light in
 [kitchenSpecter.py](Sample/kitchenSpecter.py). It is maintained as a standalone
 application; the sample is a historical reference, not a build dependency.
-The physical device uses `KitchenCombinedStrip` and also implements the Tasmota
-command/state subset used by the kitchen automations.
+The default topic root is `ZThreadedCCT`; the firmware also implements the Tasmota
+command/state subset used by the kitchen automations. A previously saved topic
+root takes precedence over this default.
 
 The generic build target is `esp32_devkitc/esp32/procpu` (ESP32, not ESP32-S2 / ESP32-S3 / ESP32-C3 / etc).  Commercially available hardware is readily available at the time of this writing from source such as aliexpress and e-bay.  It is generically often called the "ESP32 MOSFET X4 board"
 
@@ -28,7 +30,8 @@ The COTS hardware utilizes NCE60H10K N-channel enhancement MOSFETs in TO-252 / D
 At startup both active MOSFET outputs are first made inactive for initialization.
 If `Strip_hardwareInit` fails, the firmware logs the error, waits one second,
 and requests a cold reboot. A persistent failure will repeat this cycle.
-If no Wi-Fi interface is found, startup stops and logs the error every five seconds.
+If no Wi-Fi interface is found, startup logs the error and requests a cold reboot
+after one second.
 After initialization and configuration validation, the strip turns ON at
 brightness 50 out of 254 (approximately 20%) and 500 mireds (fully warm),
 before connecting to Wi-Fi or MQTT. The firmware then associates with a 2.4 GHz
@@ -103,9 +106,12 @@ uses 1% PWM duty; adjust `STRIP_STATUS_LED_DUTY_PERCENT` or
 The firmware uses one LEDC timer and three distinct low-speed LEDC channels for
 the MOSFET outputs and status LED. The SH1106 framebuffer occupies 1024 bytes
 of RAM. GPIO21 and GPIO22 are not used by the MOSFET or status-LED assignments.
-The configured main stack, SNTP worker stack, HTTP server stack, system workqueue
-stack, and heap pool are 8 KiB, 4 KiB, 8 KiB, 4 KiB, and 64 KiB respectively; network packet buffers
-are statically sized in [prj.conf](prj.conf).
+The main stack is 2 KiB. Light, network, OLED, web-status and SNTP worker stacks
+are 4 KiB each; MQTT and the Zephyr HTTP server use 8 KiB each. The system
+workqueue uses 4 KiB and the heap pool is 64 KiB. Thread names, stack metadata and
+stack initialization are enabled for on-board stack-usage inspection; these are
+initial allocations, not measured high-water marks. Network packet buffers are
+statically sized in [prj.conf](prj.conf).
 Both network contexts and shared TCP/UDP connection registrations are limited
 to eight, allowing HTTP clients alongside MQTT, DHCP, DNS and NTP. Network
 logging is enabled so HTTP failures and connection-pool exhaustion are visible
@@ -114,16 +120,78 @@ on the serial console.
 Wi-Fi association and DHCP are managed by the application, with the driver's
 automatic DHCP and reconnect paths disabled. Retries check the driver's state
 instead of issuing duplicate association requests while a connection is pending.
+The one-second Wi-Fi check does not submit another connect request while the
+driver is scanning, associating or authenticating. An associated device waiting
+for DHCP also keeps its current connection attempt; a new association request
+is submitted only when the driver reports disconnected or inactive.
 If association or DHCP leaves the device without a usable IPv4 address for
-30 seconds, it requests a Wi-Fi disconnect and retries after the normal
-five-second backoff. A broker outage alone does not reset a healthy Wi-Fi link
+15 seconds, it requests a Wi-Fi disconnect and resumes checking/retrying every
+second. Failed MQTT sessions are retried after one second, and the MQTT keepalive
+is ten seconds. These retry delays start after the preceding attempt returns;
+DNS/TCP operations and the ten-second MQTT handshake/ping timeout can add delay.
+OLED, topic initialization and web-startup retries remain five seconds.
+A broker outage alone does not reset a healthy Wi-Fi link
 or change the light settings. Wi-Fi debug logs include the driver's disconnect
 reason; MQTT logs distinguish TCP/CONNECT failures from CONNACK failures.
+
+## Thread ownership
+
+| Thread | Priority (lower is higher) | Ownership |
+| --- | --- | --- |
+| Light/PWM | 5 | Accepted light target, command parsing/application, fades and all runtime LEDC writes, including the status LED |
+| Network | 7 | Wi-Fi association/recovery, DHCP start/stop and IP/mask/router snapshots |
+| MQTT | 8 | DNS/broker connections, the MQTT client and buffers, subscriptions, retained state and manual-flag deadlines |
+| OLED | 9 | I2C SH1106 initialization/retries and framebuffer rendering |
+| Web status | 8 | HTTP startup/retries and periodic network/MQTT/time status assembly |
+| Time | 8 | SNTP queries and the protected UTC anchor |
+
+Zephyr's existing HTTP server thread runs HTTP callbacks; the web-status worker
+does not duplicate socket handling. Main initializes inactive outputs, validates
+configuration, applies the startup target and starts workers, then returns.
+
+Web and MQTT commands share a four-entry FIFO. The light worker parses MQTT
+input against the latest accepted target, preventing partial commands from
+overwriting another interface's changes. MQTT copies the input and waits at most
+five seconds for validation and initial PWM setup, not for a fade to finish,
+before publishing and acknowledging QoS 1. A full queue
+returns HTTP 503 for web requests; MQTT logs the failure and closes the session
+without acknowledging the unapplied command.
+
+On a light-command timeout, MQTT logs the error, ends the session without a
+QoS 1 acknowledgment, and returns to its normal reconnect loop. Requests and
+replies contain copied data and matching IDs, not pointers to the waiting
+caller's stack; late replies cannot satisfy a newer request. A command still
+queued when its deadline expires is rejected without changing PWM. A hardware
+operation already in progress cannot be cancelled safely and may finish after
+the timeout, so its outcome is uncertain until later status is available.
+A permanently stuck PWM worker is not restarted by this timeout.
+
+An initial PWM driver rejection is logged and returned to MQTT; it does not
+commit a new accepted target or leave MQTT waiting for a reply. Later failures
+during a fade are logged by the hardware module, which stops the fade and tries
+the final target once; they cannot retroactively change the setup reply.
+
+Web completion means the light command was applied, independently of broker
+availability. MQTT publishes accepted-target snapshots and coalesces pending
+web updates while retaining each field's latest manual-change deadline. Reconnect
+publishes current state and resets manual flags. Offline edits never accumulate
+an unbounded publication queue.
+
+Status is exchanged through short mutex-protected copies; no network or display
+I/O runs under those locks. Wi-Fi callbacks record association changes and
+invalidate stale network readiness; DHCP runs only in the network worker. The
+light worker advances fades after each command and at approximately 20 ms
+intervals when idle. OLED status is checked every 100 ms, retaining the existing
+15-second unchanged-status refresh and five-second initialization retry.
+Network and web-status workers iterate every 50 ms; scheduling and driver
+latency still require physical-board validation.
 
 ## Source map
 
 - [src/main.c](src/main.c): Wi-Fi association and DHCP, MQTT connection and
-  topic handling, SNTP time synchronization, network/status LED state.
+  topic handling, SNTP time synchronization, OLED and web-status workers.
+- [src/strip_light.c](src/strip_light.c): shared command FIFO, accepted-state
+  snapshots, light/PWM worker and status LED scheduling.
 - [src/strip_control.c](src/strip_control.c): command parsing, validation,
   CCT state updates, and warm/cool duty-cycle calculation.
 - [src/strip_hardware.c](src/strip_hardware.c): LEDC PWM initialization and
@@ -190,7 +258,9 @@ or hyphens, but allows it to be saved. An invalid saved topic prevents MQTT
 from connecting until corrected. The stored value is limited to 40 UTF-8 bytes.
 Selecting **Save and restart** writes the root to flash and restarts the device;
 it persists across power loss. Startup light settings remain ON, 50/254, 500 mireds. The default
-root is `KitchenCombinedStrip`. Changing it affects all command, state, manual
+root is `ZThreadedCCT`. An existing NVS topic is preserved across firmware updates;
+use **Save and restart** to select `ZThreadedCCT` on a previously configured board.
+Changing it affects all command, state, manual
 flag and discovery topics: existing Python automations and other clients must
 be updated. Retained messages under the previous root are not removed
 automatically; remove obsolete discovery and state messages explicitly if
@@ -204,7 +274,7 @@ not authentication.
 
 ## MQTT contract
 
-Topics use the configurable root `KitchenCombinedStrip` by default and are
+Topics use the configurable root `ZThreadedCCT` by default and are
 case-sensitive. The examples below use this default root.
 The old `KitchenLedStrip` topics are no longer subscribed or published.
 When upgrading an existing installation, remove its obsolete retained
@@ -237,12 +307,13 @@ inputs remain literal and do not use this MQTT-only exception.
 
 ### Kitchen automation compatibility
 
-The Python scripts in `D:\SideQuests\MQTTs\Automations` use these topics:
+The Python scripts in `D:\SideQuests\MQTTs\Automations` use `KitchenCombinedStrip`.
+The equivalent testing topics for this application's new default are:
 
 | Subscribe | Payload / behavior |
 | --- | --- |
-| `cmnd/KitchenCombinedStrip/Backlog0` | Semicolon-separated `Power ON/OFF`, `Dimmer 0..100`, `CT 153..500`, with optional `Fade2 0/1` and `Speed2 1..40` prefixes |
-| `cmnd/KitchenCombinedStrip/STATE` | Empty payload; replies with state without changing the light or manual flags |
+| `cmnd/ZThreadedCCT/Backlog0` | Semicolon-separated `Power ON/OFF`, `Dimmer 0..100`, `CT 153..500`, with optional `Fade2 0/1` and `Speed2 1..40` prefixes |
+| `cmnd/ZThreadedCCT/STATE` | Empty payload; replies with state without changing the light or manual flags |
 
 `Dimmer` uses percentages, converted to the native 1..254 scale with rounding.
 Nonzero `Dimmer` and `CT` turn the light ON; `Dimmer 0` turns it OFF without
@@ -263,7 +334,8 @@ required by the automations, not a full Tasmota command interpreter.
 Fades interpolate both PWM channels without blocking MQTT, manual-flag timers,
 or the display; a new command starts from the last applied PWM frame.
 Network loss does not cancel fades; they continue to the accepted target while
-offline. Blocking network connection attempts can delay fade updates.
+offline. Network connection attempts and OLED rendering run in other threads
+and no longer share the fade-update loop.
 If a fade update fails, the firmware logs the error, stops the fade, and tries
 the final target once. If that also fails, it leaves the channels at their last
 successful settings; a partial update can leave the channels at different
@@ -272,7 +344,7 @@ remain the accepted target and can differ from the actual output.
 
 At startup/reconnect, after each accepted command, and on a STATE request,
 the firmware publishes retained snapshots to both
-`stat/KitchenCombinedStrip/RESULT` and `tele/KitchenCombinedStrip/STATE`:
+`stat/ZThreadedCCT/RESULT` and `tele/ZThreadedCCT/STATE`:
 
 ```json
 {"POWER":"ON","Dimmer":15,"CT":500}
@@ -283,19 +355,26 @@ changes are not mistaken for manual brightness changes. Both
 `Actions/kitchen_dimming.py` and `Actions/kitchen_early_morning_on.py` consume
 these replies and request STATE on connect. `Actions/default_color_temp.py`
 and `Routers/kitchen_spectre_router.py` send compatible Backlog0 commands.
-These four scripts need no changes.
+These scripts require updated topic configuration to use `ZThreadedCCT`.
+For parallel testing, keep separate topic roots and have your automation or
+external forwarding publish the same command payload to both roots, for example
+`cmnd/KitchenCombinedStrip/Backlog0` and `cmnd/ZThreadedCCT/Backlog0`.
+Both controllers then operate their own strips and publish state independently.
+The firmware does not implement topic forwarding. Alternatively, selecting the
+same root on both controllers intentionally makes both consume the same commands,
+but also mixes their retained state, manual flags and discovery publications.
 
 ### Native commands and Home Assistant
 
 | Subscribe | Payload / behavior |
 | --- | --- |
-| `cmnd/KitchenCombinedStrip/POWER` | ON/OFF; also TRUE/FALSE, YES/NO, 1/0 (case-insensitive) |
-| `cmnd/KitchenCombinedStrip/SET` | Same as POWER; not a JSON topic |
-| `cmnd/KitchenCombinedStrip/brightness` | Numeric text, truncated and clamped to 1..254; does not change power |
-| `cmnd/KitchenCombinedStrip/brightnessWithOnOff` | Same, also turns on after validation |
-| `cmnd/KitchenCombinedStrip/colorTemp` | Numeric mired text, truncated and clamped to 153..500; does not change power |
-| `cmnd/KitchenCombinedStrip/colorTempWithOnOff` | Same, also turns on after validation |
-| `lights/KitchenCombinedStrip/set` | JSON `state`, `brightness`, `color_temp`, or nested `color.temp` |
+| `cmnd/ZThreadedCCT/POWER` | ON/OFF; also TRUE/FALSE, YES/NO, 1/0 (case-insensitive) |
+| `cmnd/ZThreadedCCT/SET` | Same as POWER; not a JSON topic |
+| `cmnd/ZThreadedCCT/brightness` | Numeric text, truncated and clamped to 1..254; does not change power |
+| `cmnd/ZThreadedCCT/brightnessWithOnOff` | Same, also turns on after validation |
+| `cmnd/ZThreadedCCT/colorTemp` | Numeric mired text, truncated and clamped to 153..500; does not change power |
+| `cmnd/ZThreadedCCT/colorTempWithOnOff` | Same, also turns on after validation |
+| `lights/ZThreadedCCT/set` | JSON `state`, `brightness`, `color_temp`, or nested `color.temp` |
 
 JSON example: `{"state":"ON","brightness":127,"color_temp":300}`.
 Numeric strings/decimals are accepted. Top-level `color_temp` takes precedence
@@ -303,22 +382,23 @@ over nested `color.temp`. A JSON brightness/temperature command without `state`
 does not implicitly turn on. Unknown fields are ignored; a command with no
 supported fields is rejected and logged.
 
-Every accepted command or state request also publishes these retained QoS 0 states:
+Accepted commands and state requests publish these retained QoS 0 states
+(pending web updates may be coalesced to the latest accepted target):
 
-- `stat/KitchenCombinedStrip/POWER`: `ON` or `OFF`
-- `stat/KitchenCombinedStrip/brightness`: decimal 1..254
-- `stat/KitchenCombinedStrip/colorTemp`: decimal mireds 153..500
-- `lights/KitchenCombinedStrip/state`, for example:
+- `stat/ZThreadedCCT/POWER`: `ON` or `OFF`
+- `stat/ZThreadedCCT/brightness`: decimal 1..254
+- `stat/ZThreadedCCT/colorTemp`: decimal mireds 153..500
+- `lights/ZThreadedCCT/state`, for example:
 
 ```json
-{"device":"CCTLedStrip","state":"ON","brightness":127,"color_temp":300,"color_mode":"ct","time_utc":"2026-11-26T19:00:00Z"}
+{"device":"ZThreadedCCT","state":"ON","brightness":127,"color_temp":300,"color_mode":"ct","time_utc":"2026-11-26T19:00:00Z"}
 ```
 
 The application publishes retained manual-control flags on these topics:
 
-- `stat/KitchenCombinedStrip/manuallyTriggeredPower`
-- `stat/KitchenCombinedStrip/manuallyTriggeredBrightness`
-- `stat/KitchenCombinedStrip/manuallyTriggeredColorTemp`
+- `stat/ZThreadedCCT/manuallyTriggeredPower`
+- `stat/ZThreadedCCT/manuallyTriggeredBrightness`
+- `stat/ZThreadedCCT/manuallyTriggeredColorTemp`
 
 The flag for each field supplied by a command is set to `ON` and cleared to
 `OFF` after five seconds. At startup and after reconnect, all three are
@@ -326,13 +406,14 @@ published as `OFF`. `WithOnOff` commands set only the corresponding brightness
 or temperature flag.
 
 Retained discovery is published to
-`homeassistant/light/KitchenCombinedStrip/light/config`, with JSON schema,
+`homeassistant/light/ZThreadedCCT/light/config`, with JSON schema,
 brightness scale 254 and a range of 153 to 500 mireds. The device's unique ID
-is `esp32_CCTLedStrip_01`. Discovery advertises the standard `color_temp`
+is `esp32_ZThreadedCCT_01`, and its device identifier is `ZThreadedCCT_id`.
+Discovery advertises the standard `color_temp`
 mode while state reports `"color_mode":"ct"`.
 
-The client ID is `CCTLedStrip`; the broker host, TCP port, and optional
-username/password come from `local.conf`. MQTT keepalive is 30 seconds.
+The client ID is `ZThreadedCCT`; the broker host, TCP port, and optional
+username/password come from `local.conf`. MQTT keepalive is 10 seconds.
 The OLED's MQTT indicator is local only; it is not an MQTT availability topic.
 
 On reboot the strip starts ON at brightness 50/254 and 500 mireds, even before
@@ -496,7 +577,8 @@ power requirements from the actual module, not the AC/DC cousin reference.
 
 **Tests: Run** builds/runs host C tests using GCC and the actual Zephyr JSON
 source (no parser mocks). It requires `ZEPHYR_BASE` and GCC, CMake and Ninja in
-PATH. Set `ZEPHYR_BASE` before launching VS Code, or pass
+PATH. The light-thread test additionally uses the host compiler's pthread support
+(provided by MinGW-w64/winpthreads on Windows). Set `ZEPHYR_BASE` before launching VS Code, or pass
 `-DZEPHYR_BASE="D:\path\to\zephyr-workspace\zephyr"` when configuring CMake.
 When changing Zephyr trees, reconfigure with the new cache entry or use a fresh
 test build directory:
@@ -512,7 +594,17 @@ temperature precedence, malformed input and atomic rejection, plus all
 88,392 valid brightness/temperature pairs, PWM endpoints, Tasmota Backlog0
 commands and STATE replies, percent conversion, timed/interrupted fades,
 immediate power-off commands and PWM faults during fades, and status LED PWM duty and blink timing.
+The light-thread test runs the production worker with a pthread-backed kernel
+shim, covering shared FIFO capacity/order, partial MQTT commands following web
+edits, invalid-command and hardware-error state preservation, and periodic PWM
+updates without MQTT traffic or network availability. It also verifies prompt
+setup replies for a 20-second fade, the real five-second reply timeout, safe late
+replies, and rejection of expired queued commands.
 They do not replace oscilloscope/load testing or on-board Wi-Fi/broker testing.
+
+On the board, verify simultaneous web/MQTT edits, Wi-Fi loss and DHCP recovery,
+broker/DNS failures during a fade, OLED disconnection/retry, topic save/restart,
+and stack high-water marks under HTTP and MQTT load.
 
 Source follows these coding conventions:
 four-space Allman formatting, component-prefixed APIs/macros, descriptive camelCase

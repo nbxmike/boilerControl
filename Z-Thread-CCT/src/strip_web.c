@@ -1,4 +1,5 @@
 #include "strip_web.h"
+#include "strip_light.h"
 #include "topic_storage.h"
 
 #include <zephyr/kernel.h>
@@ -16,7 +17,6 @@
 LOG_MODULE_REGISTER(strip_web, LOG_LEVEL_INF);
 
 K_MUTEX_DEFINE(webStatusMutex); /**< Protects status snapshots shared with HTTP callbacks. */
-K_MSGQ_DEFINE(webCommands, sizeof(Strip_web_command_t), 4, 4); /**< Bounded queue for web light commands. */
 static Strip_web_status_t webStatus; /**< Latest network, MQTT, and light status served by HTTP. */
 static uint32_t nextCommandId; /**< Monotonic identifier assigned to queued light commands. */
 static uint16_t webPort = 80; /**< HTTP service port. */
@@ -101,25 +101,25 @@ K_WORK_DELAYABLE_DEFINE(rebootTimer, rebootWork); /**< Delayed reboot scheduled 
 /** Replaces the web status snapshot while preserving the latest command result. */
 void Strip_webSetStatus(const Strip_web_status_t *status)
 {
+    Strip_light_status_t light;
     k_mutex_lock(&webStatusMutex, K_FOREVER);
+    Strip_lightGetStatus(&light);
     uint32_t completedId = webStatus.completedId;
     int commandResult = webStatus.commandResult;
     webStatus = *status;
+    webStatus.light = light.state;
     webStatus.completedId = completedId;
     webStatus.commandResult = commandResult;
     k_mutex_unlock(&webStatusMutex);
 }
 
-/** Removes one pending light command without waiting for the HTTP client. */
-bool Strip_webTakeCommand(Strip_web_command_t *command)
-{
-    return k_msgq_get(&webCommands, command, K_NO_WAIT) == 0;
-}
-
 /** Records the completion result associated with a queued web command. */
 void Strip_webCompleteCommand(uint32_t id, int result)
 {
+    Strip_light_status_t light;
     k_mutex_lock(&webStatusMutex, K_FOREVER);
+    Strip_lightGetStatus(&light);
+    webStatus.light = light.state;
     webStatus.completedId = id;
     webStatus.commandResult = result;
     k_mutex_unlock(&webStatusMutex);
@@ -269,7 +269,7 @@ static int actionHandler(struct http_client_ctx *client, enum http_transaction_s
             {
                 command.id = ++nextCommandId;
             }
-            result = k_msgq_put(&webCommands, &command, K_NO_WAIT);
+            result = Strip_lightSubmitWeb(command.id, &command.state);
             if (result == 0)
             {
                 response->status = HTTP_202_ACCEPTED;
@@ -277,6 +277,7 @@ static int actionHandler(struct http_client_ctx *client, enum http_transaction_s
             }
             else
             {
+                LOG_WRN("Web light command could not be queued: %d", result);
                 response->status = HTTP_503_SERVICE_UNAVAILABLE;
                 snprintf(reply, sizeof(reply), "Command queue is full.");
             }

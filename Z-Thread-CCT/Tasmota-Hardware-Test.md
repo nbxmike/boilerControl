@@ -40,15 +40,17 @@ In the web UI, go to **Configuration > Configure MQTT** and enter:
 - Host: the broker address from your `local.conf` (`STRIP_MQTT_*` settings)
 - Port: `STRIP_MQTT_PORT` from your `local.conf`
 - Username and password: the `STRIP_MQTT_*` values from your `local.conf`
-- Topic: `KitchenCombinedStrip`
+- Topic: `ZThreadedCCT`
 - Full topic: leave the default `%prefix%/%topic%/`
 
 With the default prefixes, Tasmota uses:
-- Commands: `cmnd/KitchenCombinedStrip/<Command>`
-- State: `stat/KitchenCombinedStrip/<Result>`
-- Telemetry: `tele/KitchenCombinedStrip/...`
+- Commands: `cmnd/ZThreadedCCT/<Command>`
+- State: `stat/ZThreadedCCT/<Result>`
+- Telemetry: `tele/ZThreadedCCT/...`
 
-These match the topic base the Zephyr firmware uses. Tasmota command names are case-insensitive, so `cmnd/KitchenCombinedStrip/power` and `cmnd/KitchenCombinedStrip/POWER` both work.
+These match the threaded Zephyr firmware's default topic base; an existing saved
+topic takes precedence. Tasmota command names are case-insensitive, so
+`cmnd/ZThreadedCCT/power` and `cmnd/ZThreadedCCT/POWER` both work.
 Zephyr supports only the automation subset described in its [MQTT contract](README.md#kitchen-automation-compatibility), not all commands in this Tasmota guide.
 
 ## Step 3: Create a template for the two MOSFETs
@@ -89,18 +91,18 @@ CTRange 153,500
 
 ## Step 5: Test over MQTT
 
-Publish these from any MQTT client (or the Tasmota console). Replace `KitchenCombinedStrip` if you changed the topic.
+Publish these from any MQTT client (or the Tasmota console). Replace `ZThreadedCCT` if you changed the topic.
 
 | Action | Topic | Payload |
 |---|---|---|
-| Power on | `cmnd/KitchenCombinedStrip/Power` | `ON` |
-| Power off | `cmnd/KitchenCombinedStrip/Power` | `OFF` |
-| Brightness 50 % | `cmnd/KitchenCombinedStrip/Dimmer` | `50` |
-| Warm white (500 mireds) | `cmnd/KitchenCombinedStrip/CT` | `500` |
-| Cool white (153 mireds) | `cmnd/KitchenCombinedStrip/CT` | `153` |
-| Read full state | `cmnd/KitchenCombinedStrip/Status` | `0` |
+| Power on | `cmnd/ZThreadedCCT/Power` | `ON` |
+| Power off | `cmnd/ZThreadedCCT/Power` | `OFF` |
+| Brightness 50 % | `cmnd/ZThreadedCCT/Dimmer` | `50` |
+| Warm white (500 mireds) | `cmnd/ZThreadedCCT/CT` | `500` |
+| Cool white (153 mireds) | `cmnd/ZThreadedCCT/CT` | `153` |
+| Read full state | `cmnd/ZThreadedCCT/Status` | `0` |
 
-Tasmota replies on `stat/KitchenCombinedStrip/RESULT` and `stat/KitchenCombinedStrip/POWER`.
+Tasmota replies on `stat/ZThreadedCCT/RESULT` and `stat/ZThreadedCCT/POWER`.
 
 Test order:
 1. Power on at low brightness first (for example `Dimmer 10`) and confirm the LED strip is steady, with no flicker.
